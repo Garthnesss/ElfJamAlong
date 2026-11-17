@@ -7,7 +7,7 @@ link-channel = "guitar"  # part of the track name; the first match wins, so keep
 roles = "lead,bass"    # any of: lead, bass, arp
 capture-bars = 8
 density = 0.5
-# predict = true       # once a progression has repeated, play over the chord that comes next
+predict = true         # expect the chords of a repeating progression (form memory; measured in Live 2026-11-16)
 # feel = "answer"      # call and response ("follow" is the default, "off" ignores how you play)
 # lead = "model"       # the lead trained on guitar solos instead of the rules
 
