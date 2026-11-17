@@ -53,7 +53,7 @@ def _roles(args) -> list[str]:
 def _makers(args) -> dict:
     return {
         "lead": lambda: _generator(args),
-        "bass": lambda: BassLine(seed=args.seed),
+        "bass": lambda: BassLine(seed=args.seed, hedge=getattr(args, "bass_hedge", "on") == "on"),
         "arp": lambda: Arpeggio(seed=args.seed),
     }
 
@@ -471,6 +471,9 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--high", type=int, default=84, help="highest MIDI note (default 84)")
         sp.add_argument("--seed", type=int, help="fix the random seed for repeatable output")
         sp.add_argument("--bpm", type=float, default=120.0, help="tempo when not synced (default 120)")
+        sp.add_argument("--bass-hedge", choices=["on", "off"], default="on",
+                        help="with --predict: when the next chord is not expected, the bass rests on beat one and comes in "
+                             "on the root once the new chord is heard, by beat two at the latest (default on)")
         sp.add_argument("--lead", choices=["rules", "model"], default="rules",
                         help="who plays the lead: the rules (default) or the model trained on guitar solos")
 

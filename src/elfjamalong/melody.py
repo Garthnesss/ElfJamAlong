@@ -26,6 +26,7 @@ class Context:
     next_chord: Chord | None = None  # the next bar's chord, when the progression is a known loop
     energy: float = 0.5  # how hard the player is playing against their own average, 0-1
     since_onset: float | None = None  # sixteenths since the player last struck a chord (None: unknown)
+    expected: bool | None = None  # True: `chord` is what the form memory expects; False: only what was heard; None: no tracker
 
 
 @dataclass(frozen=True)

@@ -967,3 +967,27 @@ def test_skipped_steps_keep_the_chord_heard_before():
     tracker.update(0, am)
     tracker.update(3, f)
     assert [tracker._heard[s] for s in range(4)] == [am, am, am, f]
+
+
+def test_bass_rests_on_an_unexpected_beat_one_and_comes_in_on_the_new_root():
+    from elfjamalong.melody import Context
+    from elfjamalong.roles import BassLine
+
+    key = Key.parse("A minor")
+    am, dm = Chord.parse("Am"), Chord.parse("Dm")
+    bass = BassLine(seed=0)
+    for step in range(16):
+        bass.step(Context(step, am, key, expected=False))
+    assert bass.step(Context(16, am, key, expected=False)) is None  # still Am heard: wait
+    assert bass.step(Context(17, am, key, expected=False)) is None
+    note = bass.step(Context(18, dm, key, expected=False))  # Dm heard: in at once, on its root
+    assert note is not None and note.pitch % 12 == dm.root
+
+    bass = BassLine(seed=0)  # nothing new heard: in by beat two anyway
+    notes = [bass.step(Context(s, am, key, expected=False)) for s in range(16, 21)]
+    assert notes[:4] == [None] * 4 and notes[4] is not None and notes[4].pitch % 12 == am.root
+
+    for expected in (True, None):  # expected chord, or no form memory at all: beat one as usual
+        bass = BassLine(seed=0)
+        note = bass.step(Context(16, dm, key, expected=expected))
+        assert note is not None and note.pitch % 12 == dm.root

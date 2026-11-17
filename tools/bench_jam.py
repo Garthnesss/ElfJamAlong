@@ -67,6 +67,8 @@ def main() -> int:
     ap.add_argument("--predict", action="store_true")
     ap.add_argument("--tile", type=int, default=1)
     ap.add_argument("--rotate", action="store_true")
+    ap.add_argument("--no-hedge", action="store_true", help="the bass plays beat one even when nothing is expected")
+    ap.add_argument("--hedge-steps", type=int, default=4, help="longest the bass waits for a new chord, in sixteenths")
     ap.add_argument("--players", default="4,5")
     ap.add_argument("--stay-open", type=float, default=0.75, help="grid mode: `stay` just after a beat")
     ap.add_argument("--stay-shut", type=float, default=0.97, help="grid mode: `stay` the rest of the time")
@@ -155,7 +157,7 @@ def main() -> int:
             return (det.chord, det.key) if det.active(4.0) else None
 
         voices = [Voice("lead", RuleBasedMelody(seed=1), _Recorder(log, "lead", now)),
-                  Voice("bass", BassLine(seed=1), _Recorder(log, "bass", now))]
+                  Voice("bass", BassLine(seed=1, hedge=not args.no_hedge, hedge_steps=args.hedge_steps), _Recorder(log, "bass", now))]
         engine = Engine(voices, harmony, tracker=ProgressionTracker(lambda: tempo) if args.predict else None)
         next_sample, heard = 0.05, []
         for i in range(0, len(pcm), BLOCK):
@@ -182,6 +184,22 @@ def main() -> int:
                     c["settled"] += got == want
         total["flips"] += sum(a[1] != b[1] for a, b in zip(heard, heard[1:]))
         total["changes"] += sum(reduce(s[2]) is not None for r in rounds for s in r["sheet"][1:])
+
+        # The bass at the start of each bar: its first note in the first half of the bar, and how late it came.
+        first: dict[int, tuple[int, int, float]] = {}
+        for voice, t, pitch in log:
+            step = round(beat_at(t) * 4)
+            if voice == "bass" and step % 16 < 8 and step // 16 not in first:
+                first[step // 16] = (step, pitch, t)
+        for bar_index, (step, pitch, t) in first.items():
+            want, _ = truth(t + 0.03)
+            if want is None or step >= (400 + len(rounds) * round_beats) * 4:
+                continue
+            for c in (total, by_style[style], by_round[place(t)[0]]["ALL"]):
+                c["bass_entry"] += 1
+                c["bass_entry_root"] += pitch % 12 == want.root
+                c["bass_entry_wrong"] += pitch % 12 not in want.pitch_classes
+                c["bass_entry_late"] += step % 16 > 0
 
         # What was played, against what was really sounding.
         for voice, t, pitch in log:
@@ -215,10 +233,11 @@ def main() -> int:
     def line(label: str, c: Counter) -> str:
         return (f"{label:8s} chord right {pct(c, 'right', 'frames')} (settled {pct(c, 'settled', 'settled_frames')})"
                 f" | bass on beat one: root {pct(c, 'bass_one_root', 'bass_one')}, any chord tone {pct(c, 'bass_one_tone', 'bass_one')}"
+                f" | first bass note of the bar: root {pct(c, 'bass_entry_root', 'bass_entry')}, not a chord tone {pct(c, 'bass_entry_wrong', 'bass_entry')}, after beat one's first sixteenth {pct(c, 'bass_entry_late', 'bass_entry')}"
                 f" | lead: in the true scale {pct(c, 'lead_scale', 'lead')}, chord tone on the beat {pct(c, 'lead_beat_tone', 'lead_beat')},"
                 f" avoid notes {pct(c, 'lead_avoid', 'lead')}")
 
-    extras = [f"mode {args.mode}"] + (["predict"] if args.predict else [])
+    extras = [f"mode {args.mode}"] + (["predict"] if args.predict else []) + (["no hedge"] if args.no_hedge else [f"bass waits up to {args.hedge_steps}"])
     if args.tile > 1:
         extras.append(f"{args.tile} rounds, " + ("a different player each" if args.rotate else "the same take each"))
     if args.mode == "grid":
@@ -235,7 +254,8 @@ def main() -> int:
             c = by_round[r]["ALL"]
             styles = ", ".join(f"{k} {pct(v, 'bass_one_root', 'bass_one').strip()}" for k, v in sorted(by_round[r].items()) if k != "ALL")
             print(f"round {r + 1}: bass on beat one: root {pct(c, 'bass_one_root', 'bass_one')} ({styles}), "
-                  f"any chord tone {pct(c, 'bass_one_tone', 'bass_one')} | lead chord tone on the beat {pct(c, 'lead_beat_tone', 'lead_beat')}, "
+                  f"any chord tone {pct(c, 'bass_one_tone', 'bass_one')} | first bass note of the bar: root {pct(c, 'bass_entry_root', 'bass_entry')}, "
+                  f"not a chord tone {pct(c, 'bass_entry_wrong', 'bass_entry')}, late {pct(c, 'bass_entry_late', 'bass_entry')} | lead chord tone on the beat {pct(c, 'lead_beat_tone', 'lead_beat')}, "
                   f"in the true scale {pct(c, 'lead_scale', 'lead')}")
     return 0
 

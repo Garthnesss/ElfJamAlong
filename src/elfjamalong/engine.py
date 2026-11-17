@@ -96,11 +96,12 @@ class Engine:
             return
         self._idle = False
         chord, key = state
-        next_chord = None
+        next_chord = expected = None
         if self.tracker is not None:
             chord, next_chord = self.tracker.update(step, chord)
+            expected = self.tracker.expected
         energy, since_onset = self.feel() if self.feel is not None else (0.5, None)
-        ctx = Context(step, chord, key, next_chord, energy, since_onset)
+        ctx = Context(step, chord, key, next_chord, energy, since_onset, expected)
         allowed = scale_for(chord, key)
         for v in self.voices:
             # A note held from the previous chord that the new harmony does not allow is cut.

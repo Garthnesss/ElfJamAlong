@@ -45,6 +45,7 @@ class ProgressionTracker:
         self._next: Chord | None = None
         self._misses = 0
         self.loop_steps: int | None = None  # distance of the strongest match, if any
+        self.expected = False  # whether the last answer came from what the form memory expects
 
     # ----------------------------------------------------------------- memory
 
@@ -154,11 +155,13 @@ class ProgressionTracker:
             self._misses = 0
             self._at_start = self._heard.get(q * SLOT - 1, before)  # what was sounding as the slot began
             self._vote(q, step)
+        self.expected = False
         if self._expect is None:
             return heard, None
         age = step - q * SLOT
         if heard == self._expect or (heard == self._at_start and age <= self._lag() + 2):
             self._misses = 0 if heard == self._expect else self._misses
+            self.expected = True
             return self._expect, self._next
         self._misses += 1
         if self._misses >= max(3, self._steps(self.break_s)):
