@@ -78,7 +78,9 @@ class Harmony(Protocol):
 - **Lag.** As today, the delay between a change and its report is estimated from where changes were heard, and the memory is stored already shifted.
 - **Leaving.** The rule that exists stays: when what is heard stops fitting the forecast, follow what is heard at once.
 
-### Form memory: build notes (designed 2026-11-16, not built)
+### Form memory: build notes (built 2026-11-16 in `loop.py`)
+
+**As built, it differs from the notes below in three places:** the newest slot need not match; a match ends only after more than two differing slots in a row (one bar) or more than `2 + matched // 8` in all; and it looks back 32 bars. A looser tolerance (two bars) measured within a point and was not kept. Results are in STATUS.md.
 
 For whoever builds it next. Keep the class and its interface (`ProgressionTracker.update(step, heard) -> (chord to play over, next bar's chord or None)`, `reset()`, `loop_steps`), so the engine and the command line need no change. Thresholds below were chosen by reasoning, not by measurement.
 
@@ -135,8 +137,8 @@ In a plugin the audio thread only copies audio in and sends committed notes out;
 
 | Part | Number | Today |
 |---|---|---|
-| Harmony model | bass on beat one is the root, third round of a repeated progression | 27% with loops up to 16 bars and a different player each round (rock 45%); 17% following |
-| Harmony model + players | bass on beat one is any chord tone, first time through | 46% |
+| Harmony model | bass on beat one is the root, third round of a repeated progression | 53% with form memory, a different player each round (rock 79%, singer-songwriter 82%); 17% following |
+| Harmony model + players | bass on beat one is any chord tone, first time through | 55% with form memory (48% following) |
 | Listener | chord right on unseen progressions; minor against major; median reaction | 54–69%; 48% against 73%; 0.34 s |
 | Players | lead chord tones on the beat; lead notes outside the true scale; avoid notes | 61%; 6%; 9.4% |
 | Learned player | the owner's choice in a blind test, with the numbers above no worse | not judged |

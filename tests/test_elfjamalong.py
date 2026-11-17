@@ -488,10 +488,10 @@ def _loop_run(progression, bars, lag=2, tracker=None):
     return tracker, rows
 
 
-def test_loop_is_predicted_after_two_rounds_and_not_before():
+def test_loop_is_predicted_from_two_bars_into_the_second_round_and_not_before():
     prog = [Chord.parse(c) for c in "Am F C G".split()]
     tracker, rows = _loop_run(prog, 16)
-    early = [r for r in rows if r[0] < 8 * 16 - 1]  # the second round ends at step 127
+    early = [r for r in rows if r[0] < 6 * 16]  # four matching half-bars are needed: step 96
     assert all(now == heard and nxt is None for _, _, heard, now, nxt in early)  # pure following
     late = [r for r in rows if r[0] >= 9 * 16]
     assert tracker.loop_steps == 64
@@ -518,7 +518,7 @@ def test_a_held_chord_is_not_a_reason_to_react_late():
     am, f = Chord.parse("Am"), Chord.parse("F")
     for step in range(48):
         assert tracker.update(step, am)[0] == am
-    assert tracker.loop_steps == 16
+    assert tracker.loop_steps is None  # a held chord gives nothing to expect
     assert tracker.update(48, f)[0] == f
 
 
@@ -918,3 +918,52 @@ def test_cli_validates_toml_and_channel_bounds(tmp_path, monkeypatch):
         main(["render", "--channel", "17"])
     with pytest.raises(SystemExit):
         main(["render", "--channel", "15", "--roles", "lead,bass,arp", "--split-channels"])
+
+
+def test_form_memory_outvotes_a_round_misheard_differently_each_time():
+    """Round two mishears its second bar and round three its last; later rounds are expected right, outvoting them."""
+    prog = [Chord.parse(c) for c in "C G Am F".split()]
+    wrong = Chord.parse("Em")
+    from elfjamalong.loop import ProgressionTracker
+
+    tracker = ProgressionTracker(lambda: 120.0)
+    right = total = 0
+    for step in range(10 * 4 * 16):
+        rnd, bar = divmod(step // 16, 4)
+        truth = prog[bar]
+        heard_bar = (max(step - 2, 0) // 16) % 4
+        heard_rnd = max(step - 2, 0) // 64
+        heard = wrong if (heard_rnd, heard_bar) in ((1, 1), (2, 3)) else prog[heard_bar]
+        now, _ = tracker.update(step, heard)
+        if rnd >= 4 and step % 16 == 0:
+            total += 1
+            right += now == truth
+    assert total and right / total >= 0.9, (right, total)
+    assert tracker.loop_steps == 64
+
+
+def test_twelve_bar_blues_is_expected():
+    blues = [Chord.parse(c) for c in "A A A A D D A A E D A E".split()]
+    tracker, rows = _loop_run(blues, 12 * 4)
+    starts = [r for r in rows if r[0] >= 12 * 16 * 2 and r[0] % 16 == 0 and r[1] != blues[(r[0] // 16 - 1) % 12]]
+    assert starts and all(now == truth for _, truth, _, now, _ in starts)
+
+
+def test_a_verse_that_comes_back_after_a_chorus_is_expected():
+    verse = [Chord.parse(c) for c in "Am F C G".split()]
+    chorus = [Chord.parse(c) for c in "F G Em Am".split()]
+    song = (verse * 2 + chorus) * 4
+    tracker, rows = _loop_run(song, len(song))
+    last_verse = (len(song) - 12) * 16  # first step of the final song's verse
+    starts = [r for r in rows if last_verse <= r[0] < last_verse + 8 * 16 and r[0] % 16 == 0]
+    assert all(now == truth for _, truth, _, now, _ in starts)
+
+
+def test_skipped_steps_keep_the_chord_heard_before():
+    from elfjamalong.loop import ProgressionTracker
+
+    tracker = ProgressionTracker(lambda: 120.0)
+    am, f = Chord.parse("Am"), Chord.parse("F")
+    tracker.update(0, am)
+    tracker.update(3, f)
+    assert [tracker._heard[s] for s in range(4)] == [am, am, am, f]

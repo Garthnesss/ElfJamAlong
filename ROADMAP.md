@@ -69,7 +69,7 @@ A player is judged where the chord changes. Expect the change, commit when sure,
 - ✅ Give generators the next chord; fall back to following when the player leaves the loop.
 - ☐ **Hear it in Live, then make it the default.**
 - ✅ **Loops up to 16 bars** (2026-11-16, working tree, not committed). Third round on GuitarSet's 11 to 15 bar progressions, bass root on beat one: 16% → **27%** with a different player each round (rock 45%, singer-songwriter 44%, funk and jazz unchanged at 14% and 13%); 57% when the same take repeats.
-- ☐ **Form memory. Next thing to build.** Replace the exact-loop test, which needs two whole rounds to agree on 85% of sixteenths and so fails between two different performances. Half-bar slots, each holding the chord heard there; find earlier places where the last two bars or more looked like the last two bars now; let them vote on what comes next. Starts expecting in the second round, not the third; covers a 12-bar blues, a verse that comes back, a round with one chord changed. **Designed, not built: the build notes are in TARGET_ARCHITECTURE.md, part 2.**
+- ✅ **Form memory** (2026-11-16, not heard). Round 3, different player each round: bass root on beat one 53.2% (rock 78.6%, singer-songwriter 81.6%), from 16.6% following; round 2: 45.6%. The Live loop is expected from its second pass (7 of 8). Was: Replace the exact-loop test, which needs two whole rounds to agree on 85% of sixteenths and so fails between two different performances. Half-bar slots, each holding the chord heard there; find earlier places where the last two bars or more looked like the last two bars now; let them vote on what comes next. Starts expecting in the second round, not the third; covers a 12-bar blues, a verse that comes back, a round with one chord changed. **Designed, not built: the build notes are in TARGET_ARCHITECTURE.md, part 2.**
 - ☐ **A forecast, not a chord.** `Harmony.at(step)` gives candidate chords with probabilities from four bars back to two bars ahead. `Context` keeps its present fields and gains this one.
 - ☐ **Play safe when unsure.** Bass on beat one takes the note that fits the candidates best, or waits an eighth; the lead keeps long notes away from an uncertain bar line and prefers common tones.
 - ☐ **Catch up.** When the chord is confirmed and the bass is on the old root, move on the next eighth.
@@ -79,8 +79,8 @@ A player is judged where the chord changes. Expect the change, commit when sure,
 - ☐ Show the expected next chord in the status line.
 
 **Done when**, on `tools/bench_jam.py --tile 3 --rotate --predict` with players the chord model has not heard:
-- third round of a repeated progression: the bass on beat one is the root **85%** of the time in rock and singer-songwriter and **65%** over all styles (now 45%, 44% and 27% with the 16-bar limit; 17% following);
-- first time through: the bass on beat one is a tone of the true chord **65%** of the time (now 46%);
+- third round of a repeated progression: the bass on beat one is the root **85%** of the time in rock and singer-songwriter and **65%** over all styles (now 79%, 82% and 53% with form memory; 17% following);
+- first time through: the bass on beat one is a tone of the true chord **65%** of the time (now 55% on a single pass with form memory; 48% following);
 - lead notes outside the true scale are no more frequent than when following (now 6 in 100);
 - and on a real looping session in Live the first note of each bar is heard over the new chord.
 
