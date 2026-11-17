@@ -110,7 +110,9 @@ class Engine:
             event = v.generator.step(ctx)
             if event is None:
                 continue
-            v.release()
+            if v._sounding is not None:
+                v.release()
+                self._shorten_last(v.name, step / 4)
             v.sink.note_on(event.pitch, event.velocity)
             v._sounding = event.pitch
             v._off_beat = step / 4 + event.length_steps / 4

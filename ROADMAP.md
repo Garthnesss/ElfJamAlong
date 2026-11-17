@@ -1,7 +1,22 @@
 # ElfJamAlong — Roadmap
 
 Order matters: each milestone makes the next one worth doing. Nothing here is a date.
-Recent outside work that shaped this plan is in [docs/RESEARCH_2026-11.md](docs/RESEARCH_2026-11.md).
+
+Revised 2026-11-16 after an audit ([docs/AUDIT_2026-11-16.md](docs/AUDIT_2026-11-16.md)). Where the design is heading: [docs/TARGET_ARCHITECTURE.md](docs/TARGET_ARCHITECTURE.md). Outside work that shaped the plan: [docs/RESEARCH_2026-11.md](docs/RESEARCH_2026-11.md).
+
+## The order of work now
+
+Milestone numbers are kept so that other documents still point to the right place. The order to work in is:
+
+1. **Land and hear what is built** (first part of M2)
+2. **E — The jam bench** as the gate for everything after
+3. **M3 — Know what comes next.** The largest gain there is.
+4. **M2 — A better listener** (second part)
+5. **M4 — A learned player**
+6. **M5 — Play like a band**
+7. **M6 — A plugin** (earlier if the decision is to sell)
+
+**Why.** Measured on real guitar, the detector is right 70% of the time, but the bass note on beat one is the right root 16% of the time; with the true chords it is 100%. The chord is known a third of a second after it is played, and by then the notes of beat one have been chosen. A better detector barely moves that number. Expecting the chord does: on the loop recorded from Live, prediction takes it from 1 in 8 to 8 in 8.
 
 ## M0 — Prototype ✅
 Terminal program: chord and key detection, rule-based lead, Link clock, virtual MIDI port, demo and render commands.
@@ -9,60 +24,102 @@ Terminal program: chord and key detection, rule-based lead, Link clock, virtual 
 ## M1 — Hear the DAW, keep the good bits ✅
 Driverless tap of Live's output, own-note handling, bass and arpeggio roles, capture to MIDI file and Live clip, saved settings, launcher.
 
+## E — Evidence: the jam bench (new)
+Judge what comes out of the MIDI port against what the guitarist really played.
+
+- ✅ `tools/bench_jam.py`: GuitarSet excerpts through the whole chain, every note scored against the true chord; following or predicting; excerpts repeated so progressions come round (2026-11-16).
+- ✅ `bench_jam.py --tile 3 --rotate`: each round is a different player's take of the same chart, so a repeat is tested the way a person repeats, not as the same recording three times (2026-11-16). `tools/train_chords.py --test-from 3` trains the model those three players need.
+- ✅ `tools/bench_loop.py`: the loop recorded from Live, bar-one bass notes per pass, with and without prediction (2026-11-16).
+- ◐ The first numbers are in STATUS.md (2026-11-16). Still to do: re-run them for every change to listening or playing, next to the detector benchmark.
+- ☐ Add what the benches cannot see yet: how long until the voices stop after the guitar does; how fast prediction lets go when the player leaves the form; held-out progressions.
+- ☐ A real session of the owner's guitar as a fixture, with its chords written down, so the bench has one recording that is not GuitarSet.
+- ☐ Split `tests/test_elfjamalong.py` by subject, and run the tests on every push.
+
+**Done when:** no change to the detector, the tracker or a generator is kept without its bench numbers before and after.
+
 ## M2 — Real guitar (in progress)
 The detector must be trusted before anything is built on it.
 
-- ✅ GuitarSet benchmark and a trained chord classifier (67% on unseen players, 80–83% on strummed styles).
-- ◐ **Link Audio input.** Done and heard working: **Live sends each track on its own Link Audio channel** (`Live/<track name>`, plus `Live/Main` and the returns; 2026-11-13, Live 12.4.16). `run --source link --link-channel <part of the name>` followed the virtual guitar loop at 92.5% once settled and stopped when the guitar stopped, with none of its own notes in the signal. `linktap` builds unchanged on macOS. Still to do: hear it with a real guitar through Live, and make `--source link` the default for Live users.
-- ☐ Play it with a real guitar through an interface. Record the session as a new test fixture.
-- ☐ Hear it with its own notes audible and Link on. Close out every BUILT NOT TESTED item in STATUS.md.
-- ✅ Steadier, quicker decisions: a belief filter replaced "four frames in a row" (+2.6 points on unseen players, 2026-11-12).
-- ✅ Pickup recordings added to training, five networks averaged, chords of the key favoured (2026-11-13).
-- ☐ **More varied training audio.** The classifier is limited by data, not by its features or size (see STATUS.md, "What was tried"). GuitarSet has 15 progressions. Any other chord-labelled guitar audio whose licence allows it would help more than further tuning.
-- ☐ Faster reaction. Now 0.27 s on the Live loop; the 0.19 s analysis window is the floor. Loop prediction (M3) hides the delay when the progression repeats.
-- ◐ Dominant sevenths are detected and used for the scale. GuitarSet's lead sheets have no sus or power chords to learn from, so those wait for other data.
-- ✅ Latency calibration for `--offset-ms` (`elfjamalong calibrate`; not yet run against Live).
+**First: land and hear.**
+- ☐ **Commit the working tree** (nine files: four review findings fixed, the loop-memory fix, new tests) and bring STATUS.md and ARCHITECTURE.md up to date.
+- ☐ Fix the review findings that can spoil a session: a second `run` on the same port (1), a helper hanging on a silent channel (9), a half-typed line blocking capture (13), the tracker back-filling skipped steps (8).
+- ☐ Play it with a real guitar through an interface or Link Audio. Record the session as a test fixture.
+- ☐ Close out every BUILT NOT TESTED item in STATUS.md, and judge the blind test in `blindtest/`.
+- ◐ **Link Audio input.** Heard working with the virtual guitar; it is the saved default. Still to do: a real guitar through Live.
+- ✅ GuitarSet benchmark and a trained chord classifier; belief filter; five networks averaged; pickup recordings; chords of the key favoured; latency calibration.
 
-**Done when:** on held-out GuitarSet rock and singer-songwriter excerpts, 90% correct half a second after a change, and a real-guitar session through Live has been heard and recorded. (The first half is met on unseen players: 92% and 94%. It is not yet shown on unseen progressions.)
+**Then: a better listener.** Other audio first, then what the model may say, then how fast.
+- ☐ **Guitar-TECHS chords** (2 h 40 min, electric guitar, direct and amplified, CC BY 4.0). Isolated chords, so nothing to memorise. Also the first test on electric guitar: hold one of its two players out.
+- ☐ **The owner's own guitar, labelled by its own loops.** After a few rounds, the chord at each place in the loop is what most rounds agreed on. Log sessions, label them this way, add them to training.
+- ☐ **Context trained on shuffled audio.** Re-splice labelled audio at chord boundaries in random order, then give the model half a second of history. (Longer inputs gained 4 to 6 points before, and lost them on unseen progressions because they learned the order.)
+- ☐ **Power chords** as their own answer (root and fifth, no third), then sus4. `Chord` gains a quality; the scale for a power chord comes from the key.
+- ☐ **Probabilities that mean what they say** (a temperature fitted on held-out players). M3 needs them.
+- ☐ **Shorter windows for the upper registers**, the long one kept for the bass. Aim: median reaction 0.25 s (now 0.34 s).
+- ☐ **A teacher.** Label unlabelled guitar audio with a large offline chord model and train on that (the DAFx26 method). Read the teacher's licence first.
+- ☐ Score against what was played as well as the lead sheet (GuitarSet has both), to see how much of the jazz and bossa nova error is the labels.
+- ◐ Dominant sevenths are detected and used for the scale.
+- ✗ Letting the belief change only just after a beat: tried 2026-11-16, no gain (70.1% against 69.7%).
 
-## M3 — Know the loop
-Guitar loops repeat. Once a progression has gone round twice, predict the next chord before it is played.
+**Done when:** on held-out GuitarSet rock and singer-songwriter excerpts, 90% correct half a second after a change (met on unseen players: 92% and 95%); **and** every unseen-progression split is 8 points better than on 2026-11-13; **and** minor chords are within 10 points of major (now 48% against 73%); **and** a held-out electric guitar player has a score at all; **and** a real-guitar session through Live has been heard and recorded.
 
-- ✅ Detect the loop length and remember the progression (`--predict`, off by default until heard in Live).
-- ✅ Give generators the next chord: the bass walks into it and the lead approaches it.
-- ✅ Fall back to pure following the moment the player leaves the loop.
-- ☐ Hear it in Live, then make it the default.
-- ☐ Generate ahead of the clock with overlap, so a late decision still has notes to play (the StreamMUSE approach).
+## M3 — Know what comes next
+A player is judged where the chord changes. Expect the change, commit when sure, play safe when not, correct at once when wrong. Design: TARGET_ARCHITECTURE.md, parts 2 to 4.
 
-**Done when:** on a looping progression, the first note of each bar is over the new chord, not the old one.
+- ✅ Detect a loop and remember the progression (`--predict`). In the working tree it locks onto the recorded 8-bar loop and puts every bar-one bass note on the right root from the third pass; as committed it never locked.
+- ✅ Give generators the next chord; fall back to following when the player leaves the loop.
+- ☐ **Hear it in Live, then make it the default.**
+- ✅ **Loops up to 16 bars** (2026-11-16, working tree, not committed). Third round on GuitarSet's 11 to 15 bar progressions, bass root on beat one: 16% → **27%** with a different player each round (rock 45%, singer-songwriter 44%, funk and jazz unchanged at 14% and 13%); 57% when the same take repeats.
+- ☐ **Form memory. Next thing to build.** Replace the exact-loop test, which needs two whole rounds to agree on 85% of sixteenths and so fails between two different performances. Half-bar slots, each holding the chord heard there; find earlier places where the last two bars or more looked like the last two bars now; let them vote on what comes next. Starts expecting in the second round, not the third; covers a 12-bar blues, a verse that comes back, a round with one chord changed. **Designed, not built: the build notes are in TARGET_ARCHITECTURE.md, part 2.**
+- ☐ **A forecast, not a chord.** `Harmony.at(step)` gives candidate chords with probabilities from four bars back to two bars ahead. `Context` keeps its present fields and gains this one.
+- ☐ **Play safe when unsure.** Bass on beat one takes the note that fits the candidates best, or waits an eighth; the lead keeps long notes away from an uncertain bar line and prefers common tones.
+- ☐ **Catch up.** When the chord is confirmed and the bass is on the old root, move on the next eighth.
+- ☐ **Expect, then confirm.** Feed the forecast to the detector's belief at the sixteenths where a change is expected, so an expected chord needs less evidence.
+- ☐ **First time through.** What usually follows this chord in this key, from a chord corpus whose licence allows it. Low weight; keep it only if the bench shows a gain.
+- ☐ **Commit late.** Players write a few sixteenths ahead; the engine commits each note one tick before it sounds and replaces the rest when the forecast changes. Also what lets a slow model play on time (the StreamMUSE approach).
+- ☐ Show the expected next chord in the status line.
 
-## M4 — A trained melody model
-Replace the rule-based lead behind the same `MelodyGenerator` interface.
+**Done when**, on `tools/bench_jam.py --tile 3 --rotate --predict` with players the chord model has not heard:
+- third round of a repeated progression: the bass on beat one is the root **85%** of the time in rock and singer-songwriter and **65%** over all styles (now 45%, 44% and 27% with the 16-bar limit; 17% following);
+- first time through: the bass on beat one is a tone of the true chord **65%** of the time (now 46%);
+- lead notes outside the true scale are no more frequent than when following (now 6 in 100);
+- and on a real looping session in Live the first note of each bar is heard over the new chord.
 
-- ✅ First dataset and first model: GuitarSet's solo excerpts (CC BY 4.0), 40,000 sixteenths, players held out. A small network, available as `--lead model`. It predicts unseen players' solos better than a bar-position baseline (loss 1.08 against 1.41) and keeps the in-key, in-range, monophonic contract.
-- ☐ **Listen to it.** Nothing above says it sounds better than the rules. That is the test that counts.
-- ☐ More music (see STATUS.md open decisions). POP909 is MIT-licensed but its songs are commercial pop.
-- ☐ Try predicting the bass before the lead; one 2025 study found that ordering best.
-- ☐ A larger model (a small transformer) once there is more data than 90 minutes of solos; the present network is as big as that data supports.
-- ☐ Listening test against the rule-based lead on the same progressions.
-- ☐ Style selection; later, "play like these MIDI files of mine".
+## M4 — A learned player
+Replace the rule-based lead, then the bass, behind the same interface. Design: TARGET_ARCHITECTURE.md, part 3.
 
-**Done when:** in a blind comparison on ten progressions, the owner prefers the model.
+- ✅ First dataset and first model: GuitarSet's solos, a small network, `--lead model`. Keeps the contract; predicts unseen players better than a baseline.
+- ☐ **Listen to it.** Judge the ten pairs in `blindtest/` before anything else here. If the rules win, the items below are the reasons to expect a different result, not more of the same.
+- ☐ **Train under the conditions it will meet.** Pass the true chord chart through a simulation of the detector (its measured lag, confusions and blips) and score the model against what the soloist played over the true chords. It is trained on perfect chords today and never sees one at run time.
+- ☐ **Bars of memory, not half a bar.** A step-per-sixteenth model that sees two to four bars of itself, the forecast for the next bar, the player's strum pattern and its place in the form. Train on its own output too, which is the cure for the repeated notes that a damping factor hides today.
+- ☐ **A training framework** (PyTorch or MLX) as a development dependency; weights exported to `.npz`; numpy at run time as now.
+- ☐ **The owner's material.** Every capture is a bar the owner chose to keep: log them and train on them. Then "play like these MIDI files of mine".
+- ☐ More music whose licence allows it. PDMX (public-domain scores; use the subset without licence conflicts) for general melodic and bass sense. POP909 is MIT-licensed but its songs are commercial pop.
+- ☐ Bass before lead: predict the bass, then the lead given the bass.
+- ☐ Velocity and timing learned, not set by rule.
+- ☐ Later: reward-based tuning against the true harmony and a teacher that sees ahead (the ReaLchords recipe).
+- ☐ Style selection.
+
+**Done when:** in a blind comparison on ten progressions the owner prefers the model, and on the jam bench its wrong notes against the truth are no more frequent than the rules'.
 
 ## M5 — Play like a band
 - ✅ React to how the player plays: louder guitar → louder, busier lead and bass (`--feel follow`, the default).
-- ✅ Call and response: keep off the strums, fill the gaps (`--feel answer`). Works at the level of sixteenths, not whole phrases; trading four-bar phrases is still open.
+- ✅ Call and response at the level of sixteenths (`--feel answer`).
+- ✅ Role presets (`--preset solo|duo|trio`).
+- ☐ Feel: swing, and a few milliseconds of give in the timing. Then triplets and 3/4, which need `STEPS_PER_BAR` to be a setting.
+- ☐ Trade phrases, not sixteenths: hear that the player has finished a phrase, answer for as long, hand back.
+- ☐ Endings and starts: the player slows or stops on the tonic, land with them; a count-in or a first strum, come in on the next bar.
+- ☐ Riffs: when the guitar plays single notes, take the harmony from the notes of the last bar, and keep out of the guitar's register.
+- ☐ Keep long lead notes off the fourth over a major chord (7 lead notes in 100 are such "avoid notes" even with perfect chords).
 - ☐ Optional sound source: send the detected chords to Magenta RealTime 2 as MIDI and let it play the band as audio.
-- ✅ Role presets (`--preset solo|duo|trio`). Per-role instruments are chosen in the DAW (`--split-channels`).
 - ☐ Drums: follow ElfBeats over ElfSync, or leave drums to it entirely.
 
 ## M6 — A plugin
 A terminal program is not something others will install.
 
-- ☐ **Max for Live device** on the guitar track: audio in from the track (no tap, no own-note problem), tempo from Live (no Link), MIDI out to any track.
-- ☐ Then **AU / VST3** for Logic and other hosts. This is a rewrite of the real-time path (C++ or Rust); the Python stays as the research bench. The chord model is ~1,200 parameters and ports by hand; for the melody model use RTNeural or anira.
-- ☐ Consider starting this milestone before M4: a plugin removes the tap, own-note handling and the Link licence question in one step.
+- ☐ **Max for Live device** on the guitar track: audio in from the track, tempo from Live, MIDI out to any track.
+- ☐ Then **AU / VST3** for Logic and other hosts. A rewrite of the real-time path (C++ or Rust); the Python stays as the research bench. Listening and playing run on a worker thread and the audio thread only passes audio in and committed notes out, so the models do not have to be safe on the audio thread. Measure inside a loaded session: a 2026 benchmark found that timings taken alone mislead.
 - ☐ Capture as a drag-out MIDI clip.
+- Since Link Audio gives the guitar track alone, the plugin no longer has to come first to fix own notes and stopping. Its remaining reasons are other people installing it and the Link licence, both of which hang on "sell or personal".
 
 **Done when:** a musician who has never seen a terminal can drop it on a track and jam.
 
@@ -76,3 +133,4 @@ A terminal program is not something others will install.
 - Generating audio.
 - Generating whole songs from a text prompt.
 - Cloud inference. It has to run locally, in real time.
+- A large pretrained audio model, or Basic Pitch, as the live listener: neither works on a third of a second of audio. As an offline teacher, yes.

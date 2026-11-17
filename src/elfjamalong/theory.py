@@ -90,9 +90,13 @@ def scale_for(chord: Chord, key: Key | None) -> frozenset[int]:
     tones = set(chord.pitch_classes)
     if chord.seventh:  # a dominant seventh brings its flat seventh (A7 in A major: G, not G#)
         tones.add((chord.root + 10) % 12)
+    protected = {key.tonic, (key.tonic + 7) % 12} | tones
     for tone in sorted(tones):
         if tone not in pcs:
-            pcs.discard((tone - 1) % 12)
-            pcs.discard((tone + 1) % 12)
+            # Replace one clashing diatonic neighbour without ever stripping the tonic or fifth.
+            for neighbour in ((tone + 1) % 12, (tone - 1) % 12):
+                if neighbour in pcs and neighbour not in protected:
+                    pcs.discard(neighbour)
+                    break
             pcs.add(tone)
     return frozenset(pcs | tones)

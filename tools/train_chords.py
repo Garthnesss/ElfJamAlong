@@ -255,6 +255,8 @@ def main() -> int:
     ap.add_argument("--hidden", type=int, default=32)
     ap.add_argument("--epochs", type=int, default=25)
     ap.add_argument("--members", type=int, default=5, help="networks averaged in the model (default 5)")
+    ap.add_argument("--test-from", type=int, default=4,
+                    help="players from this number up are kept out of training (default 4: train on 00-03, test on 04-05)")
     ap.add_argument("--hold-progression", type=int, choices=[1, 2, 3],
                     help="also keep this progression number of every style out of training, and test only on it")
     args = ap.parse_args()
@@ -270,7 +272,8 @@ def main() -> int:
         print(f"wrote {out}")
         return 0
 
-    test = player >= 4
+    test = player >= args.test_from
+    seen, new = f"00-{args.test_from - 1:02d}", f"{args.test_from:02d}-05"
     if args.hold_progression:
         # GuitarSet has 15 progressions (3 per style) that every player plays. A model
         # can learn them; this split scores chords in an order it has never met.
@@ -288,15 +291,15 @@ def main() -> int:
     c = summed - summed.mean(axis=1, keepdims=True)
     t = templates - templates.mean(axis=1, keepdims=True)
     scores = (c @ t.T) / (np.linalg.norm(c, axis=1, keepdims=True) * np.linalg.norm(t, axis=1) + 1e-12)
-    report("templates (players 04-05)", scores.argmax(axis=1), y[test & mic], since[test & mic])
+    report(f"templates (players {new})", scores.argmax(axis=1), y[test & mic], since[test & mic])
 
     p = train_ensemble(np.concatenate([x[~test], xm[~test]]), np.concatenate([y[~test], y[~test]]),
                        args.hidden, args.epochs, args.members)
     p.update(train_seventh(x[~test], y[~test], seventh[~test], p["mean"], p["std"]))
-    suffix = f"_p{args.hold_progression}" if args.hold_progression else ""
-    np.savez(args.folder / f"model_holdout{suffix}.npz", **p)  # for an honest live benchmark on players 04-05
-    report("learned, seen players 00-03", predict(p, x[~test & mic]), y[~test & mic], since[~test & mic])
-    report("learned, new players 04-05", predict(p, x[test & mic]), y[test & mic], since[test & mic])
+    suffix = (f"_p{args.hold_progression}" if args.hold_progression else "") + (f"_from{args.test_from}" if args.test_from != 4 else "")
+    np.savez(args.folder / f"model_holdout{suffix}.npz", **p)  # for an honest live benchmark on the held-out players
+    report(f"learned, seen players {seen}", predict(p, x[~test & mic]), y[~test & mic], since[~test & mic])
+    report(f"learned, new players {new}", predict(p, x[test & mic]), y[test & mic], since[test & mic])
     report("  same, lead note hidden", predict(p, xm[test & mic]), y[test & mic], since[test & mic])
     report_seventh("seventh or plain major, new", p, x[test & mic], y[test & mic], seventh[test & mic])
     if (~mic).any():

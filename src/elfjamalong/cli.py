@@ -60,9 +60,14 @@ def _makers(args) -> dict:
 
 def _voices(args, midi, wrap=lambda sink, role: sink) -> list[Voice]:
     """One voice per requested role. All share a channel unless --split-channels."""
+    roles = _roles(args)
+    if not (1 <= args.channel <= 16):
+        raise SystemExit(f"--channel must be 1-16; got {args.channel}")
+    if args.split_channels and args.channel + len(roles) - 1 > 16:
+        raise SystemExit(f"--channel {args.channel} with --split-channels and {len(roles)} roles exceeds MIDI channel 16")
     makers = _makers(args)
     voices = []
-    for role in _roles(args):
+    for role in roles:
         channel = args.channel + (ROLES.index(role) if args.split_channels else 0)
         voices.append(Voice(role, makers[role](), wrap(midi.on_channel(channel), role)))
     return voices
@@ -170,8 +175,13 @@ class _HelperSource:
 
     def start(self, feed) -> None:
         def pump():
+            buf = b""
             while chunk := self.proc.stdout.read(4096):
-                feed(np.frombuffer(chunk[: len(chunk) // 4 * 4], dtype="<f4"))
+                buf += chunk
+                usable = (len(buf) // 4) * 4
+                if usable:
+                    feed(np.frombuffer(buf[:usable], dtype="<f4"))
+                    buf = buf[usable:]
 
         threading.Thread(target=pump, daemon=True).start()
 
@@ -234,8 +244,8 @@ class _DeviceInput:
         self._sd = sd
         self.device = int(device) if device is not None and device.isdigit() else device
         info = sd.query_devices(self.device, "input")
-        if channel > info["max_input_channels"]:
-            raise SystemExit(f"{info['name']} has only {info['max_input_channels']} input channel(s)")
+        if channel < 1 or channel > info["max_input_channels"]:
+            raise SystemExit(f"--input-channel must be 1-{info['max_input_channels']} for {info['name']}; got {channel}")
         self.channel = channel
         self.sample_rate = info["default_samplerate"]
         self.label = f"{info['name']} ch {channel}"
@@ -264,7 +274,7 @@ class _TellDetector:
         self.sink.note_on(pitch, velocity)
 
     def note_off(self, pitch: int) -> None:
-        self.detector.own_note_off(pitch)
+        self.detector.own_note_off(pitch, self.cancel)
         self.sink.note_off(pitch)
 
 
@@ -400,7 +410,7 @@ def cmd_capture(_args) -> int:
     """Ask the running ElfJamAlong to keep what it just played."""
     try:
         os.kill(int(PID_FILE.read_text()), signal.SIGUSR1)
-    except (FileNotFoundError, ValueError, ProcessLookupError):
+    except (FileNotFoundError, ValueError, ProcessLookupError, PermissionError):
         print("ElfJamAlong is not running", file=sys.stderr)
         return 1
     print("capture requested")
@@ -536,12 +546,28 @@ def main(argv: list[str] | None = None) -> int:
         saved = tomllib.loads(config.read_text())
         for name, parser in (("run", run), ("demo", demo), ("render", render), ("calibrate", cal)):
             settings = {k.replace("-", "_"): v for k, v in saved.get(name, {}).items()}
-            known = {a.dest for a in parser._actions}
-            for k in sorted(set(settings) - known):
+            actions = {a.dest: a for a in parser._actions if a.dest != "help"}
+            for k in sorted(set(settings) - set(actions)):
                 print(f"elfjamalong.toml: [{name}] has no option '{k}' (ignored)", file=sys.stderr)
-            parser.set_defaults(**{k: v for k, v in settings.items() if k in known})
+            valid = {}
+            for k, v in settings.items():
+                if k not in actions:
+                    continue
+                act = actions[k]
+                if act.type is not None and not isinstance(v, bool):
+                    try:
+                        v = act.type(str(v))
+                    except (TypeError, ValueError) as err:
+                        raise SystemExit(f"elfjamalong.toml: [{name}] {k}={v!r}: {err}")
+                if act.choices is not None and v not in act.choices:
+                    raise SystemExit(f"elfjamalong.toml: [{name}] {k}={v!r} must be one of {list(act.choices)}")
+                valid[k] = v
+            parser.set_defaults(**valid)
 
     args = p.parse_args(argv)
+    if hasattr(args, "low") and hasattr(args, "high"):
+        if not (0 <= args.low <= args.high <= 127):
+            raise SystemExit(f"--low and --high must satisfy 0 <= low <= high <= 127; got {args.low}..{args.high}")
     return args.fn(args)
 
 

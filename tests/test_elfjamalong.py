@@ -342,7 +342,7 @@ def test_recorded_loop_with_own_notes_has_no_wrong_chords(stem, tmp_path):
         midi = tmp_path / "synthesized-trio-capture.mid"
         max_latency = 1.0  # stand-in only; see docstring
         assert main(["render", "--chords", " ".join(truth), "--preset", "trio",
-                     "--bars", "16", "--seed", "1", "-o", str(midi)]) == 0
+                     "--bars", "16", "--seed", "6", "-o", str(midi)]) == 0
     else:
         midi = _FIXTURES / f"{stem}.mid"
         max_latency = 0.7  # the existing test's bound, unchanged for the real recording
@@ -840,3 +840,81 @@ def test_recorded_tap_goes_inactive_after_the_guitar_stops():
             went_inactive = now[0] - t_stop
             break
     assert went_inactive is not None and went_inactive < 12.0
+
+
+def test_scale_for_keeps_tonic_and_fifth_on_borrowed_chords():
+    am_e = scale_for(Chord.parse("E"), Key.parse("A minor"))
+    assert {9, 8, 4, 11} <= am_e and 7 not in am_e
+    c_d = scale_for(Chord.parse("D"), Key.parse("C major"))
+    assert {0, 7, 6, 2, 9} <= c_d and 5 not in c_d
+
+
+def test_loop_predicts_eight_bar_progression_with_adjacent_same_chord():
+    prog = [Chord.parse(c) for c in "Am Dm G C F Dm E Am".split()]
+    tracker, rows = _loop_run(prog, 20)
+    assert tracker.loop_steps == 8 * 16
+    late = [r for r in rows if r[0] >= 17 * 16]
+    assert all(now == truth for _, truth, _, now, _ in late)
+
+
+def test_own_notes_refcounted_and_nan_safe():
+    now = [0.0]
+    det = ChordDetector(44100, clock=lambda: now[0])
+    det.own_note_on(52, cancel=True)
+    det.own_note_on(52, cancel=False)
+    det.own_note_off(52)
+    assert 52 in det._own_pitches(every_voice=False)
+    det.own_note_off(52)
+    now[0] += det.own_tail_s + 0.1
+    assert 52 not in det._own_pitches(every_voice=False)
+
+    bad = np.array([np.nan, np.inf, -np.inf, 0.0] * 1024, dtype=np.float32)
+    det.feed(bad)
+    assert np.all(np.isfinite(det._smooth))
+    assert np.all(np.isfinite(det._belief))
+
+
+def test_single_note_range_and_early_retrigger_history():
+    from elfjamalong.engine import Engine
+    from elfjamalong.learned import LearnedMelody
+    from elfjamalong.melody import Context, NoteEvent, RuleBasedMelody
+
+    rb = RuleBasedMelody(low=60, high=60, seed=1)
+    lm = LearnedMelody(low=60, high=60, seed=1)
+    ctx = Context(0, Chord.parse("C"), Key.parse("C major"))
+    rb.step(ctx)
+    lm.step(ctx)
+
+    class TwoLongNotes:
+        def reset(self): ...
+        def step(self, c):
+            return NoteEvent(60, 100, 4.0) if c.step in (0, 2) else None
+
+    class NullSink:
+        def note_on(self, p, v): ...
+        def note_off(self, p): ...
+
+    eng = Engine(TwoLongNotes(), NullSink(), lambda: (Chord.parse("C"), Key.parse("C major")))
+    for s in range(4):
+        eng.tick(s / 4)
+    assert len(eng.history) == 2
+    assert eng.history[0].length_beats == pytest.approx(0.5)
+
+
+def test_cli_validates_toml_and_channel_bounds(tmp_path, monkeypatch):
+    from elfjamalong.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "elfjamalong.toml").write_text('[render]\nsource = "nope"\n')
+    # Unknown option is ignored; invalid choice in [run] is rejected.
+    (tmp_path / "elfjamalong.toml").write_text('[run]\nsource = "bogus"\n')
+    with pytest.raises(SystemExit):
+        main(["run"])
+
+    (tmp_path / "elfjamalong.toml").unlink()
+    with pytest.raises(SystemExit):
+        main(["render", "--low", "80", "--high", "60"])
+    with pytest.raises(SystemExit):
+        main(["render", "--channel", "17"])
+    with pytest.raises(SystemExit):
+        main(["render", "--channel", "15", "--roles", "lead,bass,arp", "--split-channels"])

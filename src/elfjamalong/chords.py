@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
@@ -176,8 +177,9 @@ class ChordDetector:
 
         self._candidate: Chord | None = None
         self._candidate_count = 0
-        # Our own notes: MIDI pitch -> (time it stopped, inf while held; cancel when scoring).
-        self._own: dict[int, tuple[float, bool]] = {}
+        # Our own notes: MIDI pitch -> [cancel_count, cancel_ended, other_count, other_ended].
+        self._own_lock = threading.Lock()
+        self._own: dict[int, list[float]] = {}
         self.own_tail_s = 0.4
 
         # How the player is playing: loudness against their own recent average, and strum onsets.
@@ -198,6 +200,8 @@ class ChordDetector:
 
     def feed(self, block: np.ndarray) -> None:
         block = np.asarray(block, dtype=np.float32).reshape(-1)
+        if not np.all(np.isfinite(block)):
+            block = np.nan_to_num(block, nan=0.0, posinf=0.0, neginf=0.0)
         while len(block):
             take = min(len(block), self.hop - self._pending)
             self._buf = np.concatenate([self._buf[take:], block[:take]])
@@ -216,22 +220,43 @@ class ChordDetector:
     # when deciding whether the player is playing at all.
 
     def own_note_on(self, pitch: int, cancel: bool = True) -> None:
-        self._own[pitch] = (float("inf"), cancel)
+        with self._own_lock:
+            entry = self._own.setdefault(pitch, [0, -1e9, 0, -1e9])
+            if cancel:
+                entry[0] += 1
+                entry[1] = float("inf")
+            else:
+                entry[2] += 1
+                entry[3] = float("inf")
 
-    def own_note_off(self, pitch: int) -> None:
-        if pitch in self._own:
-            self._own[pitch] = (self._clock(), self._own[pitch][1])
+    def own_note_off(self, pitch: int, cancel: bool | None = None) -> None:
+        now = self._clock()
+        with self._own_lock:
+            entry = self._own.get(pitch)
+            if entry is None:
+                return
+            if cancel is True or (cancel is None and entry[0] > 0):
+                entry[0] = max(0, entry[0] - 1)
+                if entry[0] == 0:
+                    entry[1] = now
+            if cancel is False or (cancel is None and entry[2] > 0 and entry[0] == 0):
+                entry[2] = max(0, entry[2] - 1)
+                if entry[2] == 0:
+                    entry[3] = now
 
     def _own_pitches(self, every_voice: bool) -> list[int]:
         if self.own_mode == "off":
             return []
         now = self._clock()
         pitches = []
-        for pitch, (ended, cancel) in list(self._own.items()):
-            if now - ended > self.own_tail_s:
-                self._own.pop(pitch, None)
-            elif cancel or every_voice:
-                pitches.append(pitch)
+        with self._own_lock:
+            for pitch, (c_cnt, c_end, o_cnt, o_end) in list(self._own.items()):
+                c_alive = c_cnt > 0 or (now - c_end <= self.own_tail_s)
+                o_alive = o_cnt > 0 or (now - o_end <= self.own_tail_s)
+                if not c_alive and not o_alive:
+                    self._own.pop(pitch, None)
+                elif c_alive or (every_voice and o_alive):
+                    pitches.append(pitch)
         return pitches
 
     def since_onset(self) -> float:

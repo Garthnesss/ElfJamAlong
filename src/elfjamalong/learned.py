@@ -107,7 +107,7 @@ class LearnedMelody:
         natural = prob[:NO_NOTE].sum()  # the model's own chance that a note starts here
         prob[MAX_LEAP] *= self.repeat_weight
         # Solo guitar sits lower than this range: lean toward its middle, as the rules do.
-        centre, span = (self.low + self.high) / 2, (self.high - self.low) / 2
+        centre, span = (self.low + self.high) / 2, max(1.0, (self.high - self.low) / 2)
         for k in range(NO_NOTE):
             prob[k] *= np.exp(-0.7 * ((self._previous + k - MAX_LEAP - centre) / span) ** 2)
         # A note the scale or the range does not allow gives its chance to the nearest allowed

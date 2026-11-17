@@ -1,5 +1,7 @@
 # ElfJamAlong — Architecture
 
+This is what is built. Where the design is heading is in [docs/TARGET_ARCHITECTURE.md](docs/TARGET_ARCHITECTURE.md).
+
 ## Big picture
 
 ```
@@ -35,6 +37,8 @@ One Python package, `src/elfjamalong/`. Dependencies point one way: `cli` → `e
 | `tools/linktap/` | C++: one Link Audio channel → mono float32 PCM on stdout (same contract as `livetap`; GPL, built on the Link SDK) |
 | `tools/train_chords.py`, `tools/bench_guitarset.py` | train and measure the chord model on GuitarSet |
 | `tools/train_melody.py` | train the learned lead on GuitarSet's solo excerpts |
+| `tools/bench_jam.py` | the whole chain on GuitarSet: every note played, scored against the chord really played |
+| `tools/bench_loop.py` | the loop recorded from Live: bar-one bass notes per pass, following and predicting |
 
 ## Listening
 
@@ -77,7 +81,7 @@ The engine tells the detector every note-on and note-off.
 `Engine.tick(beat)` is called every 2 ms by `run_realtime`. On each new sixteenth it asks `harmony()` for `(chord, key)` or `None`, then asks every `Voice`'s generator for a `NoteEvent`. Voices are monophonic: a new note releases the previous one; notes also end at their scheduled beat, and a held note that the new chord's scale does not allow is cut when the chord changes. A jump in the clock (loop, relocate) releases everything and resets the generators. Every note played is appended to a history (last 64 bars).
 
 ### Knowing the loop (`--predict`)
-`ProgressionTracker` records the chord heard on every sixteenth. When the last round matches the one before it over a whole number of bars (1 to 8, at least 85% of sixteenths), it answers with what was heard at this point of the previous round, moved earlier by the detector's lag. The lag is worked out from where the changes were heard: chords change on the eighth-note grid, so of the delays that fit, the one nearest 0.3 s is taken. If what is heard does not fit the loop (within a sixteenth either way) the tracker answers with what is heard, at once; after about 0.35 s of that it forgets the loop. It also passes the next bar's chord to the generators (`Context.next_chord`); the bass uses it for its passing note.
+`ProgressionTracker` records the chord heard on every sixteenth. When the last round matches the one before it over a whole number of bars (1 to 16, at least 85% of sixteenths), it answers with what was heard at this point of the previous round, moved earlier by the detector's lag. The lag is worked out from where the changes were heard: chords change on the eighth-note grid, so of the delays that fit, the one nearest 0.3 s is taken. If what is heard does not fit the loop (within a sixteenth either way) the tracker answers with what is heard, at once; after about 0.35 s of that it forgets the loop. It also passes the next bar's chord to the generators (`Context.next_chord`); the bass uses it for its passing note.
 
 ### Generators
 One protocol: `step(Context) -> NoteEvent | None`, plus `reset()`. The context holds the step, chord and key, and when known the next bar's chord, the player's energy and the sixteenths since their last strum.

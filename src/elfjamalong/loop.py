@@ -15,7 +15,7 @@ from typing import Callable
 from .theory import Chord
 
 STEPS_PER_BAR = 16
-MAX_BARS = 8
+MAX_BARS = 16
 
 
 class ProgressionTracker:
@@ -40,6 +40,9 @@ class ProgressionTracker:
             length = bars * STEPS_PER_BAR
             if step - self._first + 1 < 2 * length:
                 return None
+            # Do not lock onto a loop if the current step already disagrees with it.
+            if self._heard.get(step) != self._heard.get(step - length):
+                continue
             same = sum(self._heard.get(s) == self._heard.get(s - length) for s in range(step - length + 1, step + 1))
             if same >= self.agreement * length:
                 return length
@@ -77,9 +80,10 @@ class ProgressionTracker:
             fits = heard in (self._heard.get(before - 1), self._heard.get(before), self._heard.get(before + 1))
             self._misses = 0 if fits else self._misses + 1
             if self._misses >= max(3, self._steps(self.break_s)):  # longer than a misread lasts: forget the loop
-                self.reset()
-                self._first = self._last = step
-                self._heard[step] = heard
+                # Keep _heard/_first so a false short lock (e.g. two bars of the same chord)
+                # does not wipe the history needed to detect a longer progression.
+                self.loop_steps = None
+                self._misses = 0
         if self.loop_steps is None:
             self.loop_steps = self._find_loop(step)
             self._misses = 0

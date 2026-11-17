@@ -119,7 +119,7 @@ class RuleBasedMelody:
             return pool[idx]
 
         centre = (self.low + self.high) / 2
-        span = (self.high - self.low) / 2
+        span = max(1.0, (self.high - self.low) / 2)
         weights = []
         for i, p in enumerate(pool):
             d = i - last_idx

@@ -71,3 +71,44 @@ GuitarSet's **solo** excerpts are melodies a guitarist improvised over the same 
 3. **GPL reaches further than Link.** Link Audio is under the same licence. A sold product needs Ableton's proprietary licence or a plugin that takes audio and tempo from the host.
 4. **A plugin removes three problems at once:** the tap, own-note handling and Link. That is the strongest argument for doing ROADMAP M6 earlier than its number suggests.
 5. **MRT2 moves fast.** Version 1 was June 2025, version 2 June 2026. If Google adds live audio input, the overlap with ElfJamAlong grows; the MIDI-out, editable, capture-to-clip side is where it does not compete.
+
+## Added 2026-11-16 (audit)
+
+Same rule as above: "checked" means the page itself was read, "search only" means a search summary. Our own measurements are in docs/AUDIT_2026-11-16.md.
+
+### Playing along, live
+- **Silent Metronome** (arXiv 2609.07688, 7 September 2026, Leiden). A live accompaniment model that must work out tempo and bar position from its own past drifts. Giving it the phase within the beat and the bar, with tempo and time signature, as a separate input improved beat alignment 3.2 times over the strictly causal baseline and beat a model allowed a full second of look-ahead. A second idea: an extra output that predicts the model's own future tokens. Their conclusion is ours: rhythm should be shared, not inferred. Checked (abstract): https://arxiv.org/abs/2609.07688. Checkpoints trained on Slakh2100 (search only): https://huggingface.co/kevin-bretz/SilentMetronome
+- **BEAT** (arXiv 2604.19532, ICML 2026). Tokens grouped by uniform time step (a sparse piano roll) instead of a list of events; better quality and structure on continuation and accompaniment than event-based tokenizers, and it suits streaming because position in the sequence is position in time. Our one-decision-per-sixteenth interface is this shape. Checked (abstract): https://arxiv.org/abs/2604.19532. Project page (not read): https://haoyu-gu.github.io/BEAT/
+- **Streaming Generation for Music Accompaniment** (arXiv 2510.22105, October 2025). Two settings decide a live system: how far ahead of the latest input each prediction starts, and how much is produced per call. Finding that matters to us: plain maximum-likelihood training is not enough when the future is hidden; anticipation has to be trained for. Search only: https://arxiv.org/abs/2510.22105
+- **ReaLchords** (ICML 2024) and **ReaLJam** (arXiv 2502.21267, CHI 2025). A chord accompanist pretrained by maximum likelihood, then tuned by reinforcement learning with rewards for harmonic and rhythmic fit and with distillation from a teacher that sees the future. ReaLJam shows the player what the model plans to do next. A 2025 follow-up adds adversarial training against reward hacking. Search only: https://proceedings.mlr.press/v235/wu24c.html, https://arxiv.org/abs/2502.21267
+- **StreamMUSE**, confirmed again: published at RTAS 2026; code at https://github.com/StreamMUSE/AE (FastAPI server and client; not read, licence not seen).
+
+### Hearing chords
+- **Pseudo-labelling and distillation for chord recognition** (arXiv 2602.19778, accepted to DAFx26; this is the DAFx paper the 2026-11-12 note could only see a summary of). A pretrained BTC model labels over 1,000 hours of unlabelled audio; a student trained only on those labels reaches 97 to 99% of the teacher; continued on real labels with the teacher as a regulariser, it passes the teacher, most of all on rare chord qualities. Not about low latency. Checked (abstract): https://arxiv.org/abs/2602.19778. Code (not read, licence not seen): https://github.com/ptnghia-j/ChordMini
+- **No paper on causal, low-latency chord recognition for guitar was found** (one extended search). A 2026 Mamba-based chord model (arXiv 2601.02101) is bidirectional, so not usable live. Search only.
+- **Basic Pitch and NeuralNote are not a route to live listening.** NeuralNote's own notes: not designed for real time; the front end needs more than a second of audio for the lowest notes, the network adds about 120 ms, and notes are tracked from future to past. Search only: https://github.com/damrsn/neuralnote
+
+### Training data
+| Dataset | What it has | Licence, as far as read |
+|---|---|---|
+| **Guitar-TECHS** (ICASSP 2025) | Electric guitar, three players, different rooms, guitars and amplifiers; direct input, miked amplifier and two stereo microphones, with MIDI from each string. **Three-note chords 1 h 23 min, four-note chords 1 h 17 min**, plus scales, techniques and 8 minutes of excerpts; 5 h 12 min in all | **CC BY 4.0**. Checked (project page): https://guitar-techs.github.io/ |
+| GOAT (2025) | 5.9 hours of real guitar recordings paired with tablature | The paper is CC BY 4.0; the dataset's own licence was not seen. Search only |
+| IDMT-SMT-Guitar | Chord annotations among others | CC BY-NC-ND 4.0: not usable for a model that may be sold. Search only |
+| PDMX | 254,077 public-domain MusicXML scores from MuseScore | CC0 / public domain; 12% of files have conflicting licence data, so use the `no_license_conflict` subset (222,856). Whether it carries chord symbols was not checked. Search only: https://zenodo.org/records/15571083 |
+| Chordonomicon | Chord progressions of 666,000 songs with genre and section labels | The dataset card says MIT; where the charts were collected from was not checked. Search only: https://huggingface.co/datasets/ailsntua/Chordonomicon |
+| Weimar Jazz Database | Transcribed jazz solos with chords | ODbL (share-alike on the database). Search only |
+| FiloBass | Jazz bass lines with chords | Licence not found |
+
+### Plugins
+- **DAFx26 paper 16** (the one whose PDF could not be read on 2026-11-11): compares BNNSGraph, RTNeural, LibTorch, ONNX Runtime and anira on Apple Silicon inside mix sessions with other plugins running. Headline: benchmarks taken in isolation mislead; BNNSGraph was the most robust for convolutional models. RTNeural runs on the audio thread; anira hands work to a thread pool. Search only: https://dafx.de/paper-archive/details/rBxXewYH3YxRTiGXqSabwQ
+- For us the models run at control rate (once per 43 ms frame, once per sixteenth), so they belong on a worker thread and the choice of library matters less than measuring inside a loaded Live set.
+
+### Products (one extended search; vendor pages, nothing tried)
+- Still **no product found** that listens to a live guitar and plays MIDI accompaniment inside a DAW. Nearest: **Veena** (a browser DAW whose assistant builds drums, bass and keys as MIDI around a riff you play: https://veena.studio/blog/best-ai-daw-for-guitarists), **Transkr** (live guitar to MIDI with chord, key and tempo display: https://www.algoriffix.com/), **Difro 2.5** (a VST3/AU that streams generated MIDI in time with the project, not from live playing: https://initialaudio.com/difro-melody-ai/).
+- **Magenta RealTime 2**, confirmed again: 4 June 2026, 2.4B and 230M sizes, about 200 ms control latency, AUv3 example in the repository.
+
+### What this changed in the plan
+1. The research and our own bench agree: **anticipation is the problem**, and it is solved by training and designing for it, not by being faster. ROADMAP M3 moved to the front.
+2. **The grid as an input is right.** Keep tempo and bar position from the session; add position in the form once it is known.
+3. **Guitar-TECHS** answers "more varied training audio" (ROADMAP M2) better than anything found before: electric, licence-clean, and isolated chords that cannot leak progressions.
+4. **Train the players on what the detector will really give them** (ROADMAP M4).
