@@ -84,6 +84,21 @@ Frame-level accuracy on players 04–05 unless stated. Run-to-run noise is about
 | Pickup recordings as extra training audio | no clear change on microphone audio (−2 to +1); about +3 on pickup audio | **yes** (11-13), for plugged-in guitars |
 | Belief filter + 0.07 s smoothing (decision logic) | +2.6 live, also better on unseen progressions | **yes** |
 
+### Shorter windows for the upper registers (2026-12-05)
+
+Idea from the December research (a real-time recognizer that decides on short, recent frames): the bass keeps its 8192-sample window, the two upper registers use the newest 4096 and 2048 samples, so a new chord's upper notes count sooner. The model file records the windows it was trained with and the detector follows it. Run in the cloud on the Mac's GuitarSet microphone audio (**no pickup recordings**, which the cloud could not download), trained on players 00–03, live-style bench on 04–05. The retrained baseline reproduces 70.2% exactly.
+
+| Windows (low, mid, high) | All | Settled | Median / mean reaction | Changes per real change |
+|---|---|---|---|---|
+| 8192, 8192, 8192 (as now) | 70.2% | 78.9% | 0.35 / 0.49 s | 2.03 |
+| 8192, 8192, 4096 | 70.4% | 78.8% | 0.34 / 0.49 s | 2.01 |
+| 8192, 4096, 4096 | 71.2% | 79.6% | 0.33 / 0.45 s | 1.94 |
+| **8192, 4096, 2048** | **71.5%** | **79.8%** | **0.32 / 0.45 s** | **1.86** |
+| 8192, 4096, 1024 | 71.3% | 79.6% | 0.32 / 0.45 s | 1.88 |
+| 8192, 2048, 2048 | 67.9% | 76.4% | 0.35 / 0.48 s | 1.70 |
+
+By style for 8192, 4096, 2048 against now: bossa nova 66.7 → 69.5, funk 48.1 → 50.2, rock 83.0 → 83.7, singer-songwriter 85.7 → 86.8, jazz 62.5 → 62.0. On progression 3 held out as well: 69.2% → 69.1%, settled 79.9% → 79.5%, reaction 0.35 / 0.46 s → 0.32 / 0.43 s, changes 1.67 → 1.53. So: faster and steadier, accuracy level on unseen progressions. Per-frame scores in `train_chords.py` drop about a point; the live-style bench, which includes the decision logic, is what counts. **The shipped model is not retrained yet**, because its training also used the pickup recordings; see Known problems. Tuning the decision logic alone (hop, belief stay, evidence power, margins) only trades speed for stability: a 1024-sample hop gives a 0.26 s median but 2.8 changes per real change and 2.6 points less settled.
+
 Where the errors are (baseline, per frame): 67% right; 4% right root with the wrong quality; 3% still the previous chord; 5% the relative major or minor (Am heard as C, C as Em). Chords labelled minor are right 48% of the time, major 73%.
 
 ## BUILT NOT TESTED
@@ -103,6 +118,7 @@ Where the errors are (baseline, per frame): 67% right; 4% right root with the wr
 - **`--feel follow` / `--feel answer` in Live, `--lead model`, the blind test, the capture to a Live clip and `ElfJamAlong.command` by double-click** were not run in the 2026-11-13 hand-off. The blind-test files are ready in `blindtest/`.
 
 ## Known problems
+- **The shipped model still uses one window for every register (2026-12-05).** Shorter upper windows win on the bench (see above), but retraining `chord_model.npz` here would drop the pickup recordings it was trained with. To switch: put GuitarSet's `audio_mono-pickup_mix.zip` (https://zenodo.org/records/3371780) next to the others in `data/guitarset/`, then `uv run python -I tools/train_chords.py data/guitarset --band-fft 8192,4096,2048` to check, and the same with `--final`.
 - **Without `--predict`, on real guitar the first bass note of a bar is the wrong root five times in six (2026-11-16).** With form memory and a repeating progression it is right about half the time (rock and singer-songwriter four in five); first time through, still mostly wrong; funk and jazz still weak. The detector needs about a third of a second, and the notes of beat one are chosen before that. Detector accuracy hardly changes it (rock: 92% settled, 18% on beat one); knowing the progression does. See Verified, and ROADMAP M3.
 - **Nine source and test files are changed and not committed (2026-11-16).** They hold the loop fix below, the 16-bar loop limit, four review fixes and five new tests. Until they are committed and heard, the committed program is the one described on 2026-11-13.
 - **Through the tap, the voices do not stop when the guitar does, and the detector cannot be fixed to tell (2026-11-13).** Trio, tap, ElfJamAlong track audible: after the guitar clip stopped, the engine kept playing for the whole watch (119 note-ons in 14.9 s; offline replay of a recording, `tests/fixtures/trio-tap-stop.*`, never goes inactive). The trio is as loud as the guitar in the tap, and nothing separates the two: with and without the guitar the share of energy outside our own harmonics is the same (median 0.27 vs 0.28), the level differs by 2 dB, the model's confidence is the same. So the 4 s tail cannot be made to work on this signal by a threshold; `test_recorded_tap_goes_inactive_after_the_guitar_stops` is an expected failure that documents it. **Through a Link Audio channel of the guitar track alone it works:** the last note-on came 6.1 s after the stop command (about a bar for Live's launch quantisation, plus the 4 s tail), 0 note-ons in the next 8 s, no stuck notes. `run` now prints a note about this when `--source live`. Ideas not tried: subtract the `Live/ElfJamAlong` Link Audio channel from the tap, or duck our own voices briefly and see how much the level falls.
@@ -127,6 +143,7 @@ Where the errors are (baseline, per frame): 67% right; 4% right root with the wr
 4. **Licence for the public GitHub repo.** None chosen yet.
 
 ## History
+- **2026-12-05** — Research pass on what's new since November (Claude Doc "ElfJamAlong research: what's new since November"). Shorter windows for the upper registers: `ChromaBands(band_fft=...)`, `train_chords.py --band-fft`, the window sizes stored in the model file. 8192/4096/2048 beats one window on held-out players (70.2% → 71.5%, median reaction 0.35 → 0.32 s, fewer flips), level on an unseen progression. Shipped model not retrained (needs the pickup audio). Four tests in `tests/test_band_windows.py`.
 - **2026-12-05** — Review findings that can spoil a session: single-instance guard (1), helper start-up that waits visibly and cleans up (9, 14), finding 13 shown not to be a bug. Seven tests in `tests/test_cli_session.py`; 79 passed, 2 skipped, 1 expected failure on Linux. Not run on the Mac or with Live.
 - **2026-11-17** — Bass hedge (ROADMAP M3, "play safe when unsure" and "catch up"): with `--predict` and nothing expected, the bass rests on beat one and comes in on the root as soon as a new chord is heard, by beat two at the latest. Wrong first notes of the bar fall from 42% to 18% on a single pass, at the cost of a late bass in most bars the first time through. On by default; `--bass-hedge off` restores beat one. `Context.expected` added. Not listened to.
 - **2026-11-17** — `predict = true` in the saved settings (`elfjamalong.toml`), at Garth's request. The `--predict` flag itself still defaults to off for anyone without that file. Not yet listened to.
