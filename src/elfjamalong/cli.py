@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import queue
 import select
 import signal
 import subprocess
@@ -98,7 +99,27 @@ class _Capturer:
             print("  capture: " + line, flush=True)
 
     def close(self) -> None:
-        PID_FILE.unlink(missing_ok=True)
+        if _running_pid() == os.getpid():  # never remove another instance's file
+            PID_FILE.unlink(missing_ok=True)
+
+
+def _running_pid() -> int | None:
+    """The process named in the pid file, if it is still alive."""
+    try:
+        pid = int(PID_FILE.read_text())
+        os.kill(pid, 0)
+    except (FileNotFoundError, ValueError, ProcessLookupError):
+        return None
+    except PermissionError:  # alive, but someone else's
+        return pid
+    return pid
+
+
+def _refuse_second_instance() -> None:
+    """Two programs on one virtual port named 'ElfJamAlong' both play into Live, and capture reaches only one."""
+    pid = _running_pid()
+    if pid is not None and pid != os.getpid():
+        raise SystemExit(f"ElfJamAlong is already running (process {pid}). Quit it first, or: kill {pid}")
 
 
 def _clock(args):
@@ -162,16 +183,45 @@ class _HelperSource:
         self.proc = subprocess.Popen([str(helper), argument] if argument else [str(helper)],
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.label = label
-        while True:  # lines before "rate=" describe what was found, e.g. "channel=Live/Guitar"
-            line = self.proc.stderr.readline().decode().strip()
-            if line.startswith("rate="):
-                break
-            if line.startswith("channel="):
-                self.label = f"Link Audio channel {line.split('=', 1)[1]}"
+        try:
+            self.sample_rate = self._wait_for_rate(helper.name)
+        except BaseException:  # Ctrl-C while waiting, or a failed start: never leave the helper running
+            self.close()
+            raise
+
+    def _wait_for_rate(self, name: str, notice_after: float = 3.0) -> float:
+        """Read the helper's stderr until "rate=<hz>". Other lines are reported, not fatal.
+
+        A Link Audio helper prints the rate only when the first audio arrives, so a stopped transport
+        means waiting: say so once, and keep waiting until audio comes or the user presses Ctrl-C.
+        """
+        lines: queue.Queue[str | None] = queue.Queue()
+
+        def read():
+            for raw in self.proc.stderr:
+                lines.put(raw.decode(errors="replace").strip())
+            lines.put(None)  # the helper exited
+
+        threading.Thread(target=read, daemon=True).start()
+        said_waiting, seen = False, []
+        while True:
+            try:
+                line = lines.get(timeout=notice_after)
+            except queue.Empty:
+                if not said_waiting:
+                    print(f"Waiting for audio from {self.label}... (start playback; Ctrl-C to quit)", flush=True)
+                    said_waiting = True
                 continue
-            rest = self.proc.stderr.read().decode().strip()
-            raise SystemExit(f"{line} {rest}".strip() or f"{helper.name} failed to start")
-        self.sample_rate = float(line.split("=")[1])
+            if line is None:
+                detail = " ".join(seen[-5:])
+                raise SystemExit(detail or f"{name} failed to start")
+            if line.startswith("rate="):
+                return float(line.split("=", 1)[1])
+            if line.startswith("channel="):  # e.g. "channel=Live/Guitar"
+                self.label = f"Link Audio channel {line.split('=', 1)[1]}"
+            elif line:
+                seen.append(line)
+                print(f"  {name}: {line}", file=sys.stderr, flush=True)
 
     def start(self, feed) -> None:
         def pump():
@@ -186,6 +236,8 @@ class _HelperSource:
         threading.Thread(target=pump, daemon=True).start()
 
     def close(self) -> None:
+        if self.proc.poll() is not None:
+            return
         self.proc.send_signal(signal.SIGINT)
         try:
             self.proc.wait(timeout=2)
@@ -279,9 +331,17 @@ class _TellDetector:
 
 
 def cmd_run(args) -> int:
+    _refuse_second_instance()
+    source = _source(args)
+    try:
+        return _run(args, source)
+    finally:
+        source.close()
+
+
+def _run(args, source) -> int:
     from .midi_out import MidiOut
 
-    source = _source(args)
     fixed_key = Key.parse(args.key) if args.key else None
     if args.source == "midi":
         from .midi_in import MidiChords
@@ -337,7 +397,6 @@ def cmd_run(args) -> int:
         run_realtime(engine, clock, stop, args.offset_ms)
     finally:
         capturer.close()
-        source.close()
         midi.close()
     return 0
 
@@ -381,15 +440,17 @@ def cmd_calibrate(args) -> int:
     from .calibrate import onset_delays, summary
     from .midi_out import MidiOut
 
+    _refuse_second_instance()
     source = _source(args)
-    midi = MidiOut(channel=args.channel)
-    blocks: list[tuple[float, float]] = []
-    source.start(lambda block: blocks.append((time.monotonic(), float(np.sqrt(np.mean(np.square(block)))))))
-    print(f"Listening: {source.label}.  MIDI out: 'ElfJamAlong', channel {args.channel}.")
-    print("Use a sound with a sharp attack on the ElfJamAlong track, and keep everything else quiet.")
-    input("Press Enter when the track is audible...")
+    midi = None
     sent = []
     try:
+        midi = MidiOut(channel=args.channel)
+        blocks: list[tuple[float, float]] = []
+        source.start(lambda block: blocks.append((time.monotonic(), float(np.sqrt(np.mean(np.square(block)))))))
+        print(f"Listening: {source.label}.  MIDI out: 'ElfJamAlong', channel {args.channel}.")
+        print("Use a sound with a sharp attack on the ElfJamAlong track, and keep everything else quiet.")
+        input("Press Enter when the track is audible...")
         time.sleep(0.5)
         for _ in range(args.notes):
             sent.append(time.monotonic())
@@ -400,7 +461,8 @@ def cmd_calibrate(args) -> int:
         time.sleep(0.3)
     finally:
         source.close()
-        midi.close()
+        if midi is not None:
+            midi.close()
     for line in summary(onset_delays(list(blocks), sent), args.notes):
         print(line)
     return 0
