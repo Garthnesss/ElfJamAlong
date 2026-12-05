@@ -169,3 +169,6 @@ The tests feed synthesized strummed chords through the detector and check the
 melody stays in key, in range and monophonic, and that a loud melody note on top
 of a chord does not change the detected chord. They do not cover a real guitar
 signal.
+
+GitHub Actions runs the same tests on macOS and Ubuntu for every push to
+`main` and every pull request (`.github/workflows/tests.yml`).
