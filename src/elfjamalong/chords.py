@@ -90,6 +90,13 @@ def _diatonic(key: Key) -> np.ndarray:
     return inside
 
 
+TUNING_HALF_LIFE_S = 20.0  # how long the tuning estimate remembers
+TUNING_MIN_FRAMES = 20  # analyses with peaks before the estimate is used (about 1 s)
+TUNING_MIN_AGREEMENT = 0.4  # length of the mean vector: below this the peaks disagree, no estimate
+TUNING_DEADZONE_CENTS = 8.0  # readings this close to A440 are left alone
+TUNING_STEP_CENTS = 2.0  # the pitch-class map is rebuilt when the correction moves this much
+
+
 class ChordDetector:
     """Feed it audio blocks; read `.chord`, `.key` and `.active`.
 
@@ -129,6 +136,7 @@ class ChordDetector:
         seventh_on: float = 0.7,
         seventh_off: float = 0.5,
         own_mode: str = "weighted",  # "off" | "weighted"
+        tuning: str | float = "off",  # "auto": follow the guitar's tuning; a number: cents sharp of A440
         classifier: str = "auto",
         model_path: Path | str | None = None,
         clock=time.monotonic,
@@ -164,6 +172,13 @@ class ChordDetector:
         self._buf = np.zeros(n_fft, dtype=np.float32)
         self._pending = 0
         self._bands = ChromaBands(sample_rate, n_fft)
+        # Tuning: how far the guitar sits from A440, in cents (+ sharp). See _track_tuning.
+        self.tuning_mode = "auto" if tuning == "auto" else "off" if tuning in ("off", None) else "fixed"
+        self.tuning: float | None = float(tuning) if self.tuning_mode == "fixed" else None
+        if self.tuning_mode == "fixed":
+            self._bands.retune(self.tuning)
+        self._tune_vec, self._tune_w, self._tune_frames = 0j, 0.0, 0
+        self._tune_decay = 0.5 ** ((hop / sample_rate) / TUNING_HALF_LIFE_S)
         self._chords, self._templates = _chord_templates()
         self._centred_templates = self._templates - self._templates.mean(axis=1, keepdims=True)
         self._centred_templates /= np.linalg.norm(self._centred_templates, axis=1, keepdims=True)
@@ -297,6 +312,8 @@ class ChordDetector:
         if ours is not None and (spectrum * ours).sum() < 0.2 * spectrum.sum():
             return  # nearly all of it is our own playing: no evidence about the player
         self._feel(rms)
+        if self.tuning_mode == "auto":
+            self._track_tuning(spectrum, ours)
         features = bands.features(spectrum, bands.harmonic_mask(self._own_pitches(every_voice=False)))
         norm = np.linalg.norm(features)
         if norm == 0:
@@ -324,6 +341,31 @@ class ChordDetector:
             if self.key is not None and (self.fixed_key is not None or len(self._distinct) >= 2):
                 prior = np.where(_diatonic(self.key), self.key_weight, 1.0)
                 self._chord_prior = prior / prior.sum()
+
+    def _track_tuning(self, spectrum: np.ndarray, keep: np.ndarray | None) -> None:
+        """Follow the guitar's tuning and move the pitch-class map with it.
+
+        Spectral peaks vote for where they sit between A440 semitones (a circular mean,
+        so 49 cents sharp and 49 cents flat are neighbours), remembered with a half-life of
+        TUNING_HALF_LIFE_S. Once a second or so of consistent evidence is in, the map is
+        moved by the estimate less TUNING_DEADZONE_CENTS: the classifier was trained on
+        guitars within a few cents of A440, so small readings (string partials run a
+        little sharp) are left alone. Beyond 50 cents the nearest semitone wins, which is
+        the pitch a listener would name too.
+        """
+        vec, weight = self._bands.tuning_evidence(spectrum, keep)
+        if weight == 0:
+            return
+        self._tune_vec = self._tune_decay * self._tune_vec + vec
+        self._tune_w = self._tune_decay * self._tune_w + weight
+        self._tune_frames += 1
+        if self._tune_frames < TUNING_MIN_FRAMES or abs(self._tune_vec) < TUNING_MIN_AGREEMENT * self._tune_w:
+            return
+        cents = float(np.angle(self._tune_vec)) * 100 / (2 * np.pi)
+        self.tuning = cents
+        applied = float(np.sign(cents)) * max(0.0, abs(cents) - TUNING_DEADZONE_CENTS)
+        if abs(applied - self._bands.tuning_cents) >= TUNING_STEP_CENTS:
+            self._bands.retune(applied)
 
     def _by_model(self, template_scores: np.ndarray) -> Chord | None:
         """Update the belief with this frame; returns the frame's leading chord (None: not a chord)."""

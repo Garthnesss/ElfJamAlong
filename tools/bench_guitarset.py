@@ -1,6 +1,6 @@
 """Chord-detection accuracy on real guitar: GuitarSet comping excerpts (CC BY 4.0).
 
-    uv run python tools/bench_guitarset.py data/guitarset [--limit N] [--set key=value ...]
+    uv run python tools/bench_guitarset.py data/guitarset [--limit N] [--set key=value ...] [--detune CENTS]
 
 Reads the two zips in place. Scores every 0.1 s against the lead-sheet chords,
 reduced to root + major/minor (sevenths count as their triad; other qualities are
@@ -9,6 +9,10 @@ skipped). Reports three numbers:
   root+quality   the detector's chord has the right root and major/minor
   root           right root only
   settled        root+quality, ignoring the first 0.5 s after each chord change
+
+`--detune 30` plays every take 30 cents sharp (by resampling, so 1.7% faster too; the
+lead-sheet times are scaled to match), to see how the detector copes with a guitar that
+is not tuned to A440. Compare `--set tuning='"auto"'` against the default.
 """
 
 from __future__ import annotations
@@ -54,6 +58,15 @@ def lead_sheet(jam: dict) -> list[tuple[float, float, str]]:
     return [(d["time"], d["time"] + d["duration"], d["value"]) for d in data]
 
 
+def detune(audio: np.ndarray, cents: float) -> tuple[np.ndarray, float]:
+    """Pitch-shift by resampling: returns the audio and how much faster it now plays."""
+    if not cents:
+        return audio, 1.0
+    rate = 2 ** (cents / 1200)
+    at = np.arange(0, len(audio) - 1, rate)
+    return np.interp(at, np.arange(len(audio)), audio).astype(np.float32), rate
+
+
 def run_detector(audio: np.ndarray, sr: int, settings: dict, grid: np.ndarray) -> list[Chord | None]:
     now = [0.0]
     det = ChordDetector(sr, clock=lambda: now[0], **settings)
@@ -77,6 +90,7 @@ def main() -> int:
     ap.add_argument("--players", default="", help="only these player numbers, e.g. 4,5")
     ap.add_argument("--model", type=Path, help="use this model file instead of the shipped one")
     ap.add_argument("--audio", choices=["mic", "pickup"], default="mic", help="which recording of each take")
+    ap.add_argument("--detune", type=float, default=0.0, help="play every take this many cents sharp (negative: flat)")
     ap.add_argument("--progressions", default="", help="only these progression numbers (1-3), e.g. 3")
     args = ap.parse_args()
     settings = {k: json.loads(v) for k, v in (s.split("=", 1) for s in args.set)}
@@ -111,6 +125,8 @@ def main() -> int:
             pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768
             if w.getnchannels() > 1:
                 pcm = pcm.reshape(-1, w.getnchannels()).mean(axis=1)
+        pcm, rate = detune(pcm, args.detune)
+        sheet = [(start / rate, end / rate, label) for start, end, label in sheet]
         grid = np.arange(0.05, len(pcm) / sr, 0.1)
         heard = run_detector(pcm, sr, settings, grid)
         style = stem.split("_")[1].split("-")[0].rstrip("0123456789")  # BN, Funk, Jazz, Rock, SS
@@ -148,7 +164,7 @@ def main() -> int:
         return (f"{label:8s} root+quality {100 * c['full'] / c['frames']:5.1f}%   root {100 * c['root'] / c['frames']:5.1f}%"
                 f"   settled {100 * c['settled'] / max(1, c['settled_frames']):5.1f}%   ({c['frames'] / 10 / 60:.0f} min)")
 
-    print(f"{len(jams)} excerpts, settings {settings or 'default'}")
+    print(f"{len(jams)} excerpts, settings {settings or 'default'}" + (f", detuned {args.detune:+g} cents" if args.detune else ""))
     print(line("ALL", totals))
     if reaction:
         print(f"reaction: median {np.median(reaction):.2f} s, mean {np.mean(reaction):.2f} s to the right chord after a change "

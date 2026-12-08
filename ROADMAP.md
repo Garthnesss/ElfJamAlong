@@ -58,6 +58,7 @@ The detector must be trusted before anything is built on it.
 - ☐ **A teacher.** Label unlabelled guitar audio with a large offline chord model and train on that (the DAFx26 method). Read the teacher's licence first.
 - ☐ Score against what was played as well as the lead sheet (GuitarSet has both), to see how much of the jazz and bossa nova error is the labels.
 - ◐ Dominant sevenths are detected and used for the scale.
+- ◐ **A guitar not tuned to A440** (2026-12-08): `--tuning auto` follows it on synthetic and pitch-shifted audio (40 cents sharp: 26–60% → 82–85%). Still to do: the held-out GuitarSet check with `bench_guitarset.py --detune`, then on by default.
 - ✗ Letting the belief change only just after a beat: tried 2026-11-16, no gain (70.1% against 69.7%).
 
 **Done when:** on held-out GuitarSet rock and singer-songwriter excerpts, 90% correct half a second after a change (met on unseen players: 92% and 95%); **and** every unseen-progression split is 8 points better than on 2026-11-13; **and** minor chords are within 10 points of major (now 48% against 73%); **and** a held-out electric guitar player has a score at all; **and** a real-guitar session through Live has been heard and recorded.
