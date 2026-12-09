@@ -310,7 +310,7 @@ class ChordDetector:
 
         bands = self._bands
         spectrum = bands.spectrum(self._buf)
-        ours = bands.harmonic_mask(self._own_pitches(every_voice=True))
+        ours = bands.harmonic_mask(self._own_pitches(every_voice=True), narrow=True)
         if ours is not None and (spectrum * ours).sum() < 0.2 * spectrum.sum():
             return  # nearly all of it is our own playing: no evidence about the player
         self._feel(rms)

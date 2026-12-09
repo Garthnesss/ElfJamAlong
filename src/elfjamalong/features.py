@@ -48,9 +48,6 @@ class ChromaBands:
         self.freqs = np.concatenate(freqs)
         self.f_max = float(self.freqs.max())
         self.bin_hz = np.concatenate(bin_hz)  # per bin: the parts have different resolutions
-        # Own notes are hidden over the same width in Hz whatever the window: a short window's wider
-        # lobe leaks a little past it, but masking 2.5 of its coarse bins hid most of the upper registers
-        # whenever the trio played, and new chords were missed (own-notes fixture, 2026-12-09).
         self.mask_hz = 2.5 * sample_rate / n_fft
         self._rows, self._n_bins = rows, offset
         self.retune(tuning_cents)
@@ -117,8 +114,14 @@ class ChromaBands:
         available = (self.matrix @ keep) / self.row_total
         return (self.matrix @ (log_spectrum * keep)) / np.maximum(available, 0.25)
 
-    def harmonic_mask(self, pitches) -> np.ndarray | None:
-        """Bins free of the harmonics of these MIDI pitches (None if there are none)."""
+    def harmonic_mask(self, pitches, narrow: bool = False) -> np.ndarray | None:
+        """Bins free of the harmonics of these MIDI pitches (None if there are none).
+
+        Each harmonic is hidden over 2.5 bins of the window it falls in, so a short window's wider
+        lobe is covered and our own lead note does not leak into the chord. `narrow` uses the long
+        window's width everywhere, for judging whether the player is playing at all: there the
+        wide masks of a whole trio would hide most of the upper registers.
+        """
         keep = None
         for pitch in pitches:
             if keep is None:
@@ -128,7 +131,8 @@ class ChromaBands:
                 f = f0 * h
                 if f > self.f_max + 50:
                     break
-                half = max(self.mask_hz, f * (2 ** (0.4 / 12) - 1))
+                width = self.mask_hz if narrow else 2.5 * self.bin_hz
+                half = np.maximum(width, f * (2 ** (0.4 / 12) - 1))
                 keep[np.abs(self.freqs - f) <= half] = 0.0
         return keep
 

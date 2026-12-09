@@ -53,12 +53,15 @@ def test_hiding_own_notes_works_across_window_sizes():
     assert np.any(np.abs(hidden - 440) < 30) and np.any(np.abs(hidden - 880) < 50)
 
 
-def test_own_notes_are_hidden_over_the_same_width_whatever_the_window():
-    """Masking 2.5 coarse bins of a short window hid most of the upper registers while the trio
-    played, and the own-notes fixture missed a chord change."""
-    def hidden_hz(bands):
+def test_own_notes_are_hidden_widely_for_the_chord_and_narrowly_for_activity():
+    """For the chord, a short window's wider lobe must be covered or our own lead note leaks in
+    (Em with our C read as C). For "is the player playing?", masking 2.5 coarse bins per harmonic
+    of a whole trio hid most of the upper registers and the own-notes fixture missed a change."""
+    def hidden_hz(bands, **kw):
         near = np.abs(bands.freqs - 880) < 100  # second harmonic of A4, upper registers
-        return np.ptp(bands.freqs[near & (bands.harmonic_mask([69]) == 0)])
+        return np.ptp(bands.freqs[near & (bands.harmonic_mask([69], **kw) == 0)])
 
     one, three = ChromaBands(SR), ChromaBands(SR, band_fft=(8192, 4096, 2048))
-    assert hidden_hz(three) <= hidden_hz(one) + 2 * SR / 2048  # at most one coarse bin more each side
+    assert hidden_hz(three) > hidden_hz(one) + SR / 2048
+    assert hidden_hz(three, narrow=True) <= hidden_hz(one) + 2 * SR / 2048
+    assert np.array_equal(one.harmonic_mask([69]), one.harmonic_mask([69], narrow=True))
