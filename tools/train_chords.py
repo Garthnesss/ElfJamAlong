@@ -28,7 +28,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from bench_guitarset import lead_sheet, reduce  # noqa: E402
 
-from elfjamalong.features import N_FEATURES, SMOOTH_S, ChromaBands, rotate  # noqa: E402
+from elfjamalong.features import BAND_FFT, N_FEATURES, SMOOTH_S, ChromaBands, rotate  # noqa: E402
 
 HOP = 2048
 
@@ -37,7 +37,7 @@ SOURCES = (("audio_mono-mic.zip", "_mic.wav"), ("audio_mono-pickup_mix.zip", "_m
 
 
 def extract_file(job):
-    folder, name, zip_name, suffix, seed = job
+    folder, name, zip_name, suffix, seed, band_fft = job
     notes = zipfile.ZipFile(folder / "annotation.zip")
     audio = zipfile.ZipFile(folder / zip_name)
     wavs = {Path(n).name: n for n in audio.namelist() if n.endswith(".wav")}
@@ -47,7 +47,7 @@ def extract_file(job):
         sr = w.getframerate()
         pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768
     rng = np.random.default_rng(seed)
-    bands = ChromaBands(sr)
+    bands = ChromaBands(sr, band_fft=band_fft)
     alpha = 1 - np.exp(-(HOP / sr) / SMOOTH_S)
     smooth = np.zeros(N_FEATURES)
     smooth_m = np.zeros(N_FEATURES)  # the same audio with a pretend lead note hidden
@@ -79,14 +79,14 @@ def extract_file(job):
     return stem, xs, xms, ys, sinces, sevenths
 
 
-def extract(folder: Path, cache: Path):
+def extract(folder: Path, cache: Path, band_fft: tuple[int, ...] = BAND_FFT):
     """Features for every comping excerpt, from the microphone and (if present) the pickup recordings."""
     if cache.exists():
         d = np.load(cache)
         return tuple(d[k] for k in ("x", "xm", "y", "player", "since", "progression", "source", "seventh"))
     notes = zipfile.ZipFile(folder / "annotation.zip")
     names = sorted(n for n in notes.namelist() if n.endswith("_comp.jams"))
-    jobs = [(folder, name, zip_name, suffix, i)
+    jobs = [(folder, name, zip_name, suffix, i, band_fft)
             for zip_name, suffix in SOURCES if (folder / zip_name).exists()
             for i, name in enumerate(names)]
     with Pool() as pool:
@@ -259,14 +259,19 @@ def main() -> int:
                     help="players from this number up are kept out of training (default 4: train on 00-03, test on 04-05)")
     ap.add_argument("--hold-progression", type=int, choices=[1, 2, 3],
                     help="also keep this progression number of every style out of training, and test only on it")
+    ap.add_argument("--band-fft", default=",".join(map(str, BAND_FFT)),
+                    help="samples analysed per register, low to high, at 48 kHz (default %(default)s)")
     args = ap.parse_args()
-    x, xm, y, player, since, progression, source, seventh = extract(args.folder, args.folder / "features_v5.npz")
+    band_fft = tuple(int(v) for v in args.band_fft.split(","))
+    tag = "" if band_fft == (8192, 8192, 8192) else "_" + "-".join(map(str, band_fft))
+    x, xm, y, player, since, progression, source, seventh = extract(args.folder, args.folder / f"features_v5{tag}.npz", band_fft)
     print(f"{len(x)} frames ({len(x) * HOP / 44100 / 60:.0f} min), players {sorted(set(player.tolist()))}, "
           f"recordings {sorted(set(source.tolist()))}")
 
     if args.final:
         p = train_ensemble(np.concatenate([x, xm]), np.concatenate([y, y]), args.hidden, args.epochs, args.members)
         p.update(train_seventh(x, y, seventh, p["mean"], p["std"]))
+        p["band_fft"] = np.array(band_fft)
         out = Path(__file__).resolve().parents[1] / "src" / "elfjamalong" / "chord_model.npz"
         np.savez(out, **p)
         print(f"wrote {out}")
@@ -296,8 +301,9 @@ def main() -> int:
     p = train_ensemble(np.concatenate([x[~test], xm[~test]]), np.concatenate([y[~test], y[~test]]),
                        args.hidden, args.epochs, args.members)
     p.update(train_seventh(x[~test], y[~test], seventh[~test], p["mean"], p["std"]))
+    p["band_fft"] = np.array(band_fft)
     suffix = (f"_p{args.hold_progression}" if args.hold_progression else "") + (f"_from{args.test_from}" if args.test_from != 4 else "")
-    np.savez(args.folder / f"model_holdout{suffix}.npz", **p)  # for an honest live benchmark on the held-out players
+    np.savez(args.folder / f"model_holdout{suffix}{tag}.npz", **p)  # for an honest live benchmark on the held-out players
     report(f"learned, seen players {seen}", predict(p, x[~test & mic]), y[~test & mic], since[~test & mic])
     report(f"learned, new players {new}", predict(p, x[test & mic]), y[test & mic], since[test & mic])
     report("  same, lead note hidden", predict(p, xm[test & mic]), y[test & mic], since[test & mic])

@@ -52,6 +52,8 @@ class ChordModel:
             for i in range(len(d["w1"]) if stacked else 1)
         ]
         self.mean, self.std = float(d["mean"]), float(d["std"])
+        # Window per register the model was trained with (older models: one window for all).
+        self.band_fft = tuple(int(v) for v in d["band_fft"]) if "band_fft" in d.files else (8192, 8192, 8192)
         # Optional second network: is this major chord a dominant seventh?
         self.seventh_net = tuple(d[k] for k in ("s_w1", "s_b1", "s_w2", "s_b2")) if "s_w1" in d.files else None
 
@@ -171,7 +173,7 @@ class ChordDetector:
 
         self._buf = np.zeros(n_fft, dtype=np.float32)
         self._pending = 0
-        self._bands = ChromaBands(sample_rate, n_fft)
+        self._bands = ChromaBands(sample_rate, n_fft, self.model.band_fft if self.model else None)
         # Tuning: how far the guitar sits from A440, in cents (+ sharp). See _track_tuning.
         self.tuning_mode = "auto" if tuning == "auto" else "off" if tuning in ("off", None) else "fixed"
         self.tuning: float | None = float(tuning) if self.tuning_mode == "fixed" else None
