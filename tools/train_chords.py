@@ -7,7 +7,9 @@ A small network scores "is this a major / minor chord on C?" and is applied to a
 --final it trains on players 00-03 and reports accuracy on players 04-05, whom it
 has never heard. If audio_mono-pickup_mix.zip is in the folder too, the pickup
 recordings of the same takes are used as well (a guitar plugged into an interface
-sounds like those, not like a microphone). --hold-progression N also keeps one of each style's three chord
+sounds like those, not like a microphone). --teacher-labels trains on the chords lv-chordia heard
+instead of the lead sheet (tools/teacher_label.py --guitarset first; delete features_v5_teacher.npz
+after relabelling), still scored on human labels; --extra DIR adds your own teacher-labelled takes. --hold-progression N also keeps one of each style's three chord
 progressions out of training and tests on that one only (the stricter score). With --final it trains on everyone and writes
 src/elfjamalong/chord_model.npz.
 """
@@ -27,6 +29,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from bench_guitarset import lead_sheet, reduce  # noqa: E402
+from teacher_label import read_labels  # noqa: E402  (lv-chordia itself is only needed to make labels)
 
 from elfjamalong.features import N_FEATURES, SMOOTH_S, ChromaBands, rotate  # noqa: E402
 
@@ -36,16 +39,32 @@ HOP = 2048
 SOURCES = (("audio_mono-mic.zip", "_mic.wav"), ("audio_mono-pickup_mix.zip", "_mix.wav"))
 
 
+def read_wav(source) -> tuple[np.ndarray, int]:
+    """16-bit PCM WAV (a path or a file object) -> mono float samples, sample rate."""
+    with wave.open(source) as w:
+        sr, channels = w.getframerate(), w.getnchannels()
+        if w.getsampwidth() != 2:
+            raise ValueError(f"{source}: only 16-bit WAV is supported")
+        pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768
+    return pcm.reshape(-1, channels).mean(axis=1), sr
+
+
 def extract_file(job):
-    folder, name, zip_name, suffix, seed = job
+    folder, name, zip_name, suffix, seed, labels = job
     notes = zipfile.ZipFile(folder / "annotation.zip")
     audio = zipfile.ZipFile(folder / zip_name)
     wavs = {Path(n).name: n for n in audio.namelist() if n.endswith(".wav")}
     stem = Path(name).stem
-    sheet = lead_sheet(json.loads(notes.read(name)))
-    with wave.open(io.BytesIO(audio.read(wavs[stem + suffix]))) as w:
-        sr = w.getframerate()
-        pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768
+    if labels == "teacher":  # what tools/teacher_label.py --guitarset heard on the microphone take
+        sheet = read_labels(folder / "teacher" / f"{stem}.json")[1]
+    else:
+        sheet = lead_sheet(json.loads(notes.read(name)))
+    pcm, sr = read_wav(io.BytesIO(audio.read(wavs[stem + suffix])))
+    return (stem, *extract_audio(pcm, sr, sheet, seed))
+
+
+def extract_audio(pcm: np.ndarray, sr: int, sheet, seed: int):
+    """Features a live detector would see every hop, each with the chord the sheet names then."""
     rng = np.random.default_rng(seed)
     bands = ChromaBands(sr)
     alpha = 1 - np.exp(-(HOP / sr) / SMOOTH_S)
@@ -76,17 +95,20 @@ def extract_file(job):
         ys.append(want.root + (12 if want.quality == "min" else 0))
         sinces.append(t - seg[0])
         sevenths.append(seg[2].split(":")[-1].split("/")[0] == "7")
-    return stem, xs, xms, ys, sinces, sevenths
+    return xs, xms, ys, sinces, sevenths
 
 
-def extract(folder: Path, cache: Path):
-    """Features for every comping excerpt, from the microphone and (if present) the pickup recordings."""
+def extract(folder: Path, cache: Path, labels: str = "human"):
+    """Features for every comping excerpt, from the microphone and (if present) the pickup recordings.
+
+    labels="teacher" uses the chords lv-chordia heard (tools/teacher_label.py --guitarset) instead of the lead sheet.
+    """
     if cache.exists():
         d = np.load(cache)
         return tuple(d[k] for k in ("x", "xm", "y", "player", "since", "progression", "source", "seventh"))
     notes = zipfile.ZipFile(folder / "annotation.zip")
     names = sorted(n for n in notes.namelist() if n.endswith("_comp.jams"))
-    jobs = [(folder, name, zip_name, suffix, i)
+    jobs = [(folder, name, zip_name, suffix, i, labels)
             for zip_name, suffix in SOURCES if (folder / zip_name).exists()
             for i, name in enumerate(names)]
     with Pool() as pool:
@@ -106,6 +128,30 @@ def extract(folder: Path, cache: Path):
                progression=np.array(progressions), source=np.array(sources), seventh=np.array(sevenths))
     np.savez_compressed(cache, **out)
     return tuple(out[k] for k in ("x", "xm", "y", "player", "since", "progression", "source", "seventh"))
+
+
+def _extract_extra(job):
+    path, seed = job
+    wav, sheet = read_labels(path)
+    pcm, sr = read_wav(str(wav))
+    return extract_audio(pcm, sr, sheet, seed)
+
+
+def extract_extra(folder: Path):
+    """Features of every recording tools/teacher_label.py labelled into `folder` (x, xm, y, since, seventh).
+
+    Not cached: this is meant for a handful of your own takes, not hours of audio.
+    """
+    paths = sorted(folder.glob("*.json"))
+    if not paths:
+        raise SystemExit(f"{folder}: no labels; run tools/teacher_label.py first")
+    with Pool() as pool:
+        results = pool.map(_extract_extra, [(p, 1000 + i) for i, p in enumerate(paths)])
+    cols = [sum((r[k] for r in results), []) for k in range(5)]
+    print(f"extra: {len(paths)} recordings from {folder}, {len(cols[0])} labelled frames")
+    x, xm, y, since, seventh = cols
+    return (np.array(x, dtype=np.float32).reshape(-1, N_FEATURES), np.array(xm, dtype=np.float32).reshape(-1, N_FEATURES),
+            np.array(y, dtype=int), np.array(since, dtype=np.float32), np.array(seventh, dtype=bool))
 
 
 def all_rotations(x: np.ndarray) -> np.ndarray:
@@ -259,12 +305,22 @@ def main() -> int:
                     help="players from this number up are kept out of training (default 4: train on 00-03, test on 04-05)")
     ap.add_argument("--hold-progression", type=int, choices=[1, 2, 3],
                     help="also keep this progression number of every style out of training, and test only on it")
+    ap.add_argument("--extra", type=Path, metavar="DIR",
+                    help="also train on the recordings tools/teacher_label.py labelled into DIR (off by default)")
+    ap.add_argument("--teacher-labels", action="store_true",
+                    help="train on lv-chordia's chords for GuitarSet instead of the lead sheet (test labels stay human); "
+                         "needs tools/teacher_label.py --guitarset first. Says whether a teacher's labels are good enough")
     args = ap.parse_args()
     x, xm, y, player, since, progression, source, seventh = extract(args.folder, args.folder / "features_v5.npz")
     print(f"{len(x)} frames ({len(x) * HOP / 44100 / 60:.0f} min), players {sorted(set(player.tolist()))}, "
           f"recordings {sorted(set(source.tolist()))}")
+    extra = extract_extra(args.extra) if args.extra else None
+    if args.teacher_labels and args.final:
+        ap.error("--teacher-labels is an experiment on held-out players; it does not make a shipped model")
 
     if args.final:
+        if extra is not None:
+            x, xm, y, seventh = (np.concatenate([a, b]) for a, b in zip((x, xm, y, seventh), (extra[0], extra[1], extra[2], extra[4])))
         p = train_ensemble(np.concatenate([x, xm]), np.concatenate([y, y]), args.hidden, args.epochs, args.members)
         p.update(train_seventh(x, y, seventh, p["mean"], p["std"]))
         out = Path(__file__).resolve().parents[1] / "src" / "elfjamalong" / "chord_model.npz"
@@ -293,10 +349,23 @@ def main() -> int:
     scores = (c @ t.T) / (np.linalg.norm(c, axis=1, keepdims=True) * np.linalg.norm(t, axis=1) + 1e-12)
     report(f"templates (players {new})", scores.argmax(axis=1), y[test & mic], since[test & mic])
 
-    p = train_ensemble(np.concatenate([x[~test], xm[~test]]), np.concatenate([y[~test], y[~test]]),
-                       args.hidden, args.epochs, args.members)
-    p.update(train_seventh(x[~test], y[~test], seventh[~test], p["mean"], p["std"]))
-    suffix = (f"_p{args.hold_progression}" if args.hold_progression else "") + (f"_from{args.test_from}" if args.test_from != 4 else "")
+    tx, txm, ty, tseventh = x[~test], xm[~test], y[~test], seventh[~test]
+    if args.teacher_labels:
+        # The same players' audio, labelled by lv-chordia instead of the lead sheet. Frames
+        # differ a little (each sheet skips its own no-chord stretches), so rebuild the split.
+        T = extract(args.folder, args.folder / "features_v5_teacher.npz", labels="teacher")
+        t_player, t_progression = T[3], T[5]
+        keep = t_player < args.test_from
+        if args.hold_progression:
+            keep &= ~np.char.endswith(t_progression, str(args.hold_progression))
+        tx, txm, ty, tseventh = T[0][keep], T[1][keep], T[2][keep], T[7][keep]
+        print(f"training on teacher labels: {int(keep.sum())} frames (human labels: {int((~test).sum())})")
+    if extra is not None:
+        tx, txm, ty, tseventh = (np.concatenate([a, b]) for a, b in zip((tx, txm, ty, tseventh), (extra[0], extra[1], extra[2], extra[4])))
+    p = train_ensemble(np.concatenate([tx, txm]), np.concatenate([ty, ty]), args.hidden, args.epochs, args.members)
+    p.update(train_seventh(tx, ty, tseventh, p["mean"], p["std"]))
+    suffix = ((f"_p{args.hold_progression}" if args.hold_progression else "") + (f"_from{args.test_from}" if args.test_from != 4 else "")
+              + ("_teacher" if args.teacher_labels else "") + ("_extra" if extra is not None else ""))
     np.savez(args.folder / f"model_holdout{suffix}.npz", **p)  # for an honest live benchmark on the held-out players
     report(f"learned, seen players {seen}", predict(p, x[~test & mic]), y[~test & mic], since[~test & mic])
     report(f"learned, new players {new}", predict(p, x[test & mic]), y[test & mic], since[test & mic])

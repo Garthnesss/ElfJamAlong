@@ -55,7 +55,7 @@ The detector must be trusted before anything is built on it.
 - ☐ **Power chords** as their own answer (root and fifth, no third), then sus4. `Chord` gains a quality; the scale for a power chord comes from the key.
 - ☐ **Probabilities that mean what they say** (a temperature fitted on held-out players). M3 needs them.
 - ☐ **Shorter windows for the upper registers**, the long one kept for the bass. Aim: median reaction 0.25 s (now 0.34 s).
-- ☐ **A teacher.** Label unlabelled guitar audio with a large offline chord model and train on that (the DAFx26 method). Read the teacher's licence first.
+- ◐ **A teacher.** Label unlabelled guitar audio with a large offline chord model and train on that (the DAFx26 method). Read the teacher's licence first. **Tooling built 2026-12-09:** lv-chordia (MIT) as the teacher, `tools/teacher_label.py`, `train_chords.py --teacher-labels` and `--extra`. Next: on the Mac, score the teacher on GuitarSet, then train on its labels against held-out players, then add your own takes.
 - ☐ Score against what was played as well as the lead sheet (GuitarSet has both), to see how much of the jazz and bossa nova error is the labels.
 - ◐ Dominant sevenths are detected and used for the scale.
 - ◐ **A guitar not tuned to A440** (2026-12-08): `--tuning auto` follows it on synthetic and pitch-shifted audio (40 cents sharp: 26–60% → 82–85%). Still to do: the held-out GuitarSet check with `bench_guitarset.py --detune`, then on by default.

@@ -23,3 +23,8 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+# Only for tools/teacher_label.py: a large offline chord model (MIT) that labels
+# guitar audio for training. Never needed to run ElfJamAlong. `uv sync --group teacher`.
+teacher = [
+    "lv-chordia>=1.1.0",
+]
