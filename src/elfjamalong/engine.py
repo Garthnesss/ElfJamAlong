@@ -56,6 +56,7 @@ class Engine:
         history_bars: int = 64,
         tracker=None,  # a loop.ProgressionTracker: predicts the chord of a repeating progression
         feel: Callable[[], tuple[float, float | None]] | None = None,  # -> (energy 0-1, sixteenths since a strum)
+        expect: Callable[[Chord | None], None] | None = None,  # told what the tracker expects (ChordDetector.expect)
     ):
         if harmony is None:  # Engine(voices, harmony)
             self.voices, self.harmony = voices, sink_or_harmony
@@ -63,6 +64,7 @@ class Engine:
             self.voices, self.harmony = [Voice("lead", voices, sink_or_harmony)], harmony
         self.tracker = tracker
         self.feel = feel
+        self.expect = expect
         self._step: int | None = None
         self._idle = True
         self.history: deque[PlayedNote] = deque()
@@ -90,6 +92,8 @@ class Engine:
 
         state = self.harmony()
         if state is None:
+            if self.expect is not None:
+                self.expect(None)
             if not self._idle:
                 self._reset()
                 self._idle = True
@@ -100,6 +104,8 @@ class Engine:
         if self.tracker is not None:
             chord, next_chord = self.tracker.update(step, chord)
             expected = self.tracker.expected
+            if self.expect is not None:
+                self.expect(self.tracker.expecting)
         energy, since_onset = self.feel() if self.feel is not None else (0.5, None)
         ctx = Context(step, chord, key, next_chord, energy, since_onset, expected)
         allowed = scale_for(chord, key)

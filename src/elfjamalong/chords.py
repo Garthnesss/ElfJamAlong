@@ -138,6 +138,8 @@ class ChordDetector:
         seventh_on: float = 0.7,
         seventh_off: float = 0.5,
         own_mode: str = "weighted",  # "off" | "weighted"
+        expect_boost: float = 1.6,
+        expect_margin: float = 0.1,
         tuning: str | float = "off",  # "auto": follow the guitar's tuning; a number: cents sharp of A440
         classifier: str = "auto",
         model_path: Path | str | None = None,
@@ -152,6 +154,8 @@ class ChordDetector:
         self.first_extra_frames = first_extra_frames
         self.fixed_key = fixed_key
         self.own_mode = own_mode
+        self.expect_boost, self.expect_margin = expect_boost, expect_margin
+        self._expected: int | None = None
         self._clock = clock
 
         if classifier == "auto":
@@ -295,6 +299,17 @@ class ChordDetector:
         """True while the guitar has been heard within the last `tail_s` seconds."""
         return self.chord is not None and (self._clock() - self.last_heard) <= tail_s
 
+    def expect(self, chord: Chord | None) -> None:
+        """The chord the progression says is due now (None: nothing expected).
+
+        Expect, then confirm: an expected chord needs less evidence to be believed, so a
+        repeating progression is followed sooner. A chord that is not there still loses.
+        """
+        if chord is None or chord.quality not in ("maj", "min"):
+            self._expected = None
+            return
+        self._expected = chord.root + (12 if chord.quality == "min" else 0)
+
     # --------------------------------------------------------------- analysis
 
     def _analyse(self) -> None:
@@ -379,6 +394,8 @@ class ChordDetector:
         # Belief leaks toward the other chords, more of it toward chords of the key.
         b = self.stay * self._belief + (1 - self.stay) * self._chord_prior * 24 / 23 * (1 - self._belief)
         b *= np.maximum(probabilities, 0.02) ** self.evidence_power
+        if self._expected is not None:  # the form memory expects this chord now: less evidence needed
+            b[self._expected] *= self.expect_boost
         self._belief = b = b / b.sum()
         self._frames_heard += 1
         best = int(np.argmax(b))
@@ -389,7 +406,8 @@ class ChordDetector:
         if self.chord is None:
             if self._frames_heard >= self.stable_frames + self.first_extra_frames - 2:
                 self.chord, self._seventh = lead, 0.0
-        elif lead != self.chord and b[best] > b[self._chords.index(self.chord)] + self.switch_margin:
+        elif lead != self.chord and b[best] > b[self._chords.index(self.chord)] + (
+                self.expect_margin if best == self._expected else self.switch_margin):
             self.chord, self._seventh = lead, 0.0
         chord = self.chord
         if chord is not None and chord == lead and chord.quality == "maj":

@@ -47,6 +47,11 @@ class ProgressionTracker:
         self.loop_steps: int | None = None  # distance of the strongest match, if any
         self.expected = False  # whether the last answer came from what the form memory expects
 
+    @property
+    def expecting(self) -> Chord | None:
+        """The chord the form memory expects in the current half bar (None: nothing expected)."""
+        return self._expect
+
     # ----------------------------------------------------------------- memory
 
     def _steps(self, seconds: float) -> int:

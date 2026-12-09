@@ -388,8 +388,9 @@ def _run(args, source) -> int:
             return 0.5, None
         return detector.energy, detector.since_onset() * clock.tempo / 60 * 4
 
+    expect = getattr(detector, "expect", None) if tracker is not None and args.expect == "on" else None
     engine = Engine(_voices(args, midi, lambda sink, role: _TellDetector(sink, detector, role == "lead")), harmony,
-                    tracker=tracker, feel=feel)
+                    tracker=tracker, feel=feel, expect=expect)
     stop = _install_stop()
     capturer = _Capturer(engine, clock, args, lambda: str(detector.key or ""))
     print(f"Listening: {source.label}" + (f" @ {source.sample_rate:.0f} Hz" if source.sample_rate else ""))
@@ -597,6 +598,8 @@ def main(argv: list[str] | None = None) -> int:
                           "your strums and fill the gaps you leave; off: ignore how you play")
     run.add_argument("--predict", action="store_true",
                      help="once a progression has repeated, play over the chord that comes next instead of waiting to hear it")
+    run.add_argument("--expect", choices=["on", "off"], default="on",
+                     help="with --predict: an expected chord needs less evidence, so a repeating progression is heard sooner")
     melody_opts(run)
     live_opts(run)
     run.set_defaults(fn=cmd_run)
