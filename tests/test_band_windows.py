@@ -40,7 +40,9 @@ def test_the_detector_uses_the_windows_its_model_was_trained_with(tmp_path):
     np.savez(path, **model)
     det = ChordDetector(SR, model_path=path)
     assert sorted(size for size, _, _ in det._bands._parts) == [2048, 4096, 8192]
-    assert ChordModel(MODEL_PATH).band_fft == (8192, 8192, 8192)  # older model files keep one window
+    model.pop("band_fft")
+    np.savez(path, **model)
+    assert ChordModel(path).band_fft == (8192, 8192, 8192)  # older model files keep one window
 
 
 def test_hiding_own_notes_works_across_window_sizes():
@@ -49,3 +51,14 @@ def test_hiding_own_notes_works_across_window_sizes():
     assert keep is not None and keep.shape == bands.freqs.shape
     hidden = bands.freqs[keep == 0]
     assert np.any(np.abs(hidden - 440) < 30) and np.any(np.abs(hidden - 880) < 50)
+
+
+def test_own_notes_are_hidden_over_the_same_width_whatever_the_window():
+    """Masking 2.5 coarse bins of a short window hid most of the upper registers while the trio
+    played, and the own-notes fixture missed a chord change."""
+    def hidden_hz(bands):
+        near = np.abs(bands.freqs - 880) < 100  # second harmonic of A4, upper registers
+        return np.ptp(bands.freqs[near & (bands.harmonic_mask([69]) == 0)])
+
+    one, three = ChromaBands(SR), ChromaBands(SR, band_fft=(8192, 4096, 2048))
+    assert hidden_hz(three) <= hidden_hz(one) + 2 * SR / 2048  # at most one coarse bin more each side

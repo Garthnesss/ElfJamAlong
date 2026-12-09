@@ -48,6 +48,10 @@ class ChromaBands:
         self.freqs = np.concatenate(freqs)
         self.f_max = float(self.freqs.max())
         self.bin_hz = np.concatenate(bin_hz)  # per bin: the parts have different resolutions
+        # Own notes are hidden over the same width in Hz whatever the window: a short window's wider
+        # lobe leaks a little past it, but masking 2.5 of its coarse bins hid most of the upper registers
+        # whenever the trio played, and new chords were missed (own-notes fixture, 2026-12-09).
+        self.mask_hz = 2.5 * sample_rate / n_fft
         self._rows, self._n_bins = rows, offset
         self.retune(tuning_cents)
 
@@ -124,7 +128,7 @@ class ChromaBands:
                 f = f0 * h
                 if f > self.f_max + 50:
                     break
-                half = np.maximum(2.5 * self.bin_hz, f * (2 ** (0.4 / 12) - 1))
+                half = max(self.mask_hz, f * (2 ** (0.4 / 12) - 1))
                 keep[np.abs(self.freqs - f) <= half] = 0.0
         return keep
 
