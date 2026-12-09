@@ -278,6 +278,25 @@ class _TellDetector:
         self.sink.note_off(pitch)
 
 
+def _tuning(text: str) -> str | float:
+    if text in ("auto", "off"):
+        return text
+    try:
+        cents = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r}: expected auto, off or a number of cents") from None
+    if not -50 <= cents <= 50:
+        raise argparse.ArgumentTypeError(f"{text!r}: cents must be between -50 and 50")
+    return cents
+
+
+def tuning_note(cents: float | None) -> str:
+    """Status-line note when the guitar is audibly off A440: the band still plays at A440."""
+    if cents is None or abs(cents) < 10:
+        return ""
+    return f"  guitar {abs(cents):.0f} cents {'sharp' if cents > 0 else 'flat'} of A440: tune it, or retune the band's instruments"
+
+
 def cmd_run(args) -> int:
     from .midi_out import MidiOut
 
@@ -288,7 +307,7 @@ def cmd_run(args) -> int:
 
         detector = MidiChords(fixed_key)
     else:
-        detector = ChordDetector(source.sample_rate, gate_db=args.gate_db, fixed_key=fixed_key)
+        detector = ChordDetector(source.sample_rate, gate_db=args.gate_db, fixed_key=fixed_key, tuning=args.tuning)
     clock = _clock(args)
     midi = MidiOut(channel=args.channel)
 
@@ -326,10 +345,12 @@ def cmd_run(args) -> int:
         while not stop.wait(0.2):
             capturer.poll()
             loop = f"loop {tracker.loop_steps // 16} bars" if tracker and tracker.loop_steps else ""
-            now = (str(detector.chord) if detector.active(args.tail) else "-", str(detector.key or "?"), loop)
+            now = (str(detector.chord) if detector.active(args.tail) else "-", str(detector.key or "?"), loop,
+                   tuning_note(detector.tuning if getattr(detector, "tuning_mode", "off") == "auto" else None))
             if now != shown:
                 shown = now
-                print(f"  chord {now[0]:<4} key {now[1]:<9} {clock.tempo:6.1f} BPM  link peers {clock.peers}  {loop}", flush=True)
+                print(f"  chord {now[0]:<4} key {now[1]:<9} {clock.tempo:6.1f} BPM  link peers {clock.peers}  {loop}"
+                      f"{now[3]}", flush=True)
 
     threading.Thread(target=status, daemon=True).start()
     source.start(detector.feed)
@@ -503,6 +524,9 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--device", help="audio input: index or name from `elfjamalong devices` (default: system input)")
     run.add_argument("--input-channel", type=int, default=1, help="which input channel the guitar is on (default 1)")
     run.add_argument("--gate-db", type=float, default=-50.0, help="ignore input quieter than this (default -50 dBFS)")
+    run.add_argument("--tuning", type=_tuning, default="off", metavar="auto|off|CENTS",
+                     help="auto: follow a guitar that is not tuned to A440 (measured on synthetic and pitch-shifted "
+                          "audio only); a number: the guitar is that many cents sharp (negative: flat); off (default)")
     run.add_argument("--tail", type=float, default=4.0, help="keep playing this many seconds after you stop (default 4)")
     run.add_argument("--follow-transport", action="store_true",
                      help="only play while the DAW is playing (needs Link Start Stop Sync)")
@@ -560,7 +584,7 @@ def main(argv: list[str] | None = None) -> int:
                 if act.type is not None and not isinstance(v, bool):
                     try:
                         v = act.type(str(v))
-                    except (TypeError, ValueError) as err:
+                    except (TypeError, ValueError, argparse.ArgumentTypeError) as err:
                         raise SystemExit(f"elfjamalong.toml: [{name}] {k}={v!r}: {err}")
                 if act.choices is not None and v not in act.choices:
                     raise SystemExit(f"elfjamalong.toml: [{name}] {k}={v!r} must be one of {list(act.choices)}")
