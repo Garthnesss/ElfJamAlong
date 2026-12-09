@@ -1,0 +1,25 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    # macOS is the platform ElfJamAlong targets; Ubuntu catches anything
+    # that only works by accident on a Mac. Neither runner has audio or MIDI
+    # hardware, so this covers the unit tests only (see README, "Tests").
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Run tests
+        run: uv run --locked pytest -q

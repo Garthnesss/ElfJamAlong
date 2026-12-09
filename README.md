@@ -204,6 +204,9 @@ licensed CC BY 4.0: https://zenodo.org/records/3371780
 
 ## Tests
 
+GitHub Actions runs these tests on macOS and Ubuntu for every push to `main`
+and every pull request (`.github/workflows/tests.yml`). To run them locally:
+
 ```bash
 uv run pytest
 ```
