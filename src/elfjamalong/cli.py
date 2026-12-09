@@ -346,7 +346,7 @@ def cmd_run(args) -> int:
             capturer.poll()
             loop = f"loop {tracker.loop_steps // 16} bars" if tracker and tracker.loop_steps else ""
             now = (str(detector.chord) if detector.active(args.tail) else "-", str(detector.key or "?"), loop,
-                   tuning_note(getattr(detector, "tuning", None)))
+                   tuning_note(detector.tuning if getattr(detector, "tuning_mode", "off") == "auto" else None))
             if now != shown:
                 shown = now
                 print(f"  chord {now[0]:<4} key {now[1]:<9} {clock.tempo:6.1f} BPM  link peers {clock.peers}  {loop}"
