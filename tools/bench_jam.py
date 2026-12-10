@@ -65,6 +65,8 @@ def main() -> int:
     ap.add_argument("--model", type=Path, help="chord model file (default: the shipped one, which has heard every player)")
     ap.add_argument("--mode", choices=["detector", "oracle", "grid"], default="detector")
     ap.add_argument("--predict", action="store_true")
+    ap.add_argument("--expect", action="store_true", help="with --predict: the detector is told the expected chord")
+    ap.add_argument("--set", nargs="*", default=[], help="detector settings, e.g. expect_boost=1.5")
     ap.add_argument("--tile", type=int, default=1)
     ap.add_argument("--rotate", action="store_true")
     ap.add_argument("--no-hedge", action="store_true", help="the bass plays beat one even when nothing is expected")
@@ -147,6 +149,7 @@ def main() -> int:
 
         now = [0.0]
         settings = {"model_path": str(args.model)} if args.model else {}
+        settings.update({k: float(v) for k, v in (kv.split("=", 1) for kv in args.set)})
         det = ChordDetector(sr, clock=lambda: now[0], own_mode="off", **settings)
         log: list = []
 
@@ -158,7 +161,8 @@ def main() -> int:
 
         voices = [Voice("lead", RuleBasedMelody(seed=1), _Recorder(log, "lead", now)),
                   Voice("bass", BassLine(seed=1, hedge=not args.no_hedge, hedge_steps=args.hedge_steps), _Recorder(log, "bass", now))]
-        engine = Engine(voices, harmony, tracker=ProgressionTracker(lambda: tempo) if args.predict else None)
+        engine = Engine(voices, harmony, tracker=ProgressionTracker(lambda: tempo) if args.predict else None,
+                        expect=det.expect if args.expect else None)
         next_sample, heard = 0.05, []
         for i in range(0, len(pcm), BLOCK):
             if args.mode == "grid":
@@ -237,7 +241,7 @@ def main() -> int:
                 f" | lead: in the true scale {pct(c, 'lead_scale', 'lead')}, chord tone on the beat {pct(c, 'lead_beat_tone', 'lead_beat')},"
                 f" avoid notes {pct(c, 'lead_avoid', 'lead')}")
 
-    extras = [f"mode {args.mode}"] + (["predict"] if args.predict else []) + (["no hedge"] if args.no_hedge else [f"bass waits up to {args.hedge_steps}"])
+    extras = [f"mode {args.mode}"] + (["predict"] if args.predict else []) + (["expect"] if args.expect else []) + args.set + (["no hedge"] if args.no_hedge else [f"bass waits up to {args.hedge_steps}"])
     if args.tile > 1:
         extras.append(f"{args.tile} rounds, " + ("a different player each" if args.rotate else "the same take each"))
     if args.mode == "grid":

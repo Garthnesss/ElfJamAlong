@@ -14,15 +14,42 @@ SMOOTH_S = 0.07  # time constant of the feature smoothing; the classifier is tra
 TUNING_MAX_HZ = 700.0  # peaks above this are left out of the tuning estimate (string partials run sharp)
 
 
+# Samples of audio (at 48 kHz; scaled for other rates) analysed for each register. The bass needs a
+# long window to tell neighbouring semitones apart; the upper registers can use a shorter, more
+# recent one, so a new chord's upper notes count sooner. The classifier is trained with the same values.
+BAND_FFT = (8192, 8192, 8192)
+
+
 class ChromaBands:
-    def __init__(self, sample_rate: float, n_fft: int = 8192, tuning_cents: float = 0.0):
+    def __init__(self, sample_rate: float, n_fft: int = 8192, band_fft: tuple[int, ...] | None = None,
+                 tuning_cents: float = 0.0):
         self.n_fft = n_fft
-        self.window = np.hanning(n_fft).astype(np.float32)
-        freqs = np.fft.rfftfreq(n_fft, 1 / sample_rate)
-        band = (freqs >= BANDS[0][0]) & (freqs <= BANDS[-1][1])
-        self.band = band
-        self.freqs = freqs[band]
-        self.bin_hz = sample_rate / n_fft
+        scale = n_fft / 8192  # band_fft is given for an 8192-sample frame
+        sizes = [min(n_fft, max(256, int(round(b * scale)))) for b in (band_fft or BAND_FFT)]
+        self._parts = []  # (fft size, window, mask of rfft bins kept)
+        freqs, bin_hz, rows = [], [], []
+        offset = 0
+        for size in sorted(set(sizes), reverse=True):
+            f = np.fft.rfftfreq(size, 1 / sample_rate)
+            regs = [i for i, s in enumerate(sizes) if s == size]
+            keep = np.zeros(len(f), dtype=bool)
+            for i in regs:
+                lo, hi = BANDS[i]
+                keep |= (f >= lo) & (f <= hi)
+            self._parts.append((size, np.hanning(size).astype(np.float32), keep))
+            part = f[keep]
+            for i in regs:
+                lo, hi = BANDS[i]
+                inside = (part >= lo) & (part < hi + (hi == BANDS[-1][1]))
+                rows.append((i, offset, part, inside))
+            freqs.append(part)
+            bin_hz.append(np.full(len(part), sample_rate / size))
+            offset += len(part)
+        self.freqs = np.concatenate(freqs)
+        self.f_max = float(self.freqs.max())
+        self.bin_hz = np.concatenate(bin_hz)  # per bin: the parts have different resolutions
+        self.mask_hz = 2.5 * sample_rate / n_fft
+        self._rows, self._n_bins = rows, offset
         self.retune(tuning_cents)
 
     def retune(self, cents: float) -> None:
@@ -32,12 +59,11 @@ class ChromaBands:
         notes are played by instruments tuned to A440.
         """
         self.tuning_cents = float(cents)
-        midi = 69 + 12 * np.log2(self.freqs / 440.0) - self.tuning_cents / 100
-        dist = ((midi[None, :] - np.arange(12)[:, None] + 6) % 12) - 6
-        to_chroma = np.exp(-0.5 * (dist / 0.35) ** 2)
-        self.matrix = np.concatenate(
-            [to_chroma * ((self.freqs >= lo) & (self.freqs < hi + (hi == BANDS[-1][1]))) for lo, hi in BANDS]
-        )  # (36, bins)
+        self.matrix = np.zeros((N_FEATURES, self._n_bins))
+        for i, start, part, inside in self._rows:
+            midi = 69 + 12 * np.log2(part / 440.0) - self.tuning_cents / 100
+            dist = ((midi[None, :] - np.arange(12)[:, None] + 6) % 12) - 6
+            self.matrix[12 * i : 12 * i + 12, start : start + len(part)] = np.exp(-0.5 * (dist / 0.35) ** 2) * inside
         self.row_total = self.matrix.sum(axis=1)
 
     def tuning_evidence(self, log_spectrum: np.ndarray, keep: np.ndarray | None = None) -> tuple[complex, float]:
@@ -66,10 +92,15 @@ class ChromaBands:
         return complex(np.sum(b * np.exp(2j * np.pi * midi))), float(b.sum())
 
     def spectrum(self, frame: np.ndarray) -> np.ndarray:
-        """Log-compressed magnitude spectrum of one n_fft-long frame, band-limited."""
-        mag = np.abs(np.fft.rfft(frame * self.window))[self.band]
-        return np.log1p(50 * mag / (self.n_fft / 4))
+        """Log-compressed magnitude spectrum of one n_fft-long frame, band-limited.
 
+        With shorter windows for some registers, their bins come from the newest samples of the frame.
+        """
+        out = []
+        for size, window, keep in self._parts:
+            mag = np.abs(np.fft.rfft(frame[-size:] * window))[keep]
+            out.append(np.log1p(50 * mag / (size / 4)))
+        return out[0] if len(out) == 1 else np.concatenate(out)
 
     def features(self, log_spectrum: np.ndarray, keep: np.ndarray | None = None) -> np.ndarray:
         """36 values: 12 pitch classes x 3 registers (not normalised).
@@ -83,8 +114,14 @@ class ChromaBands:
         available = (self.matrix @ keep) / self.row_total
         return (self.matrix @ (log_spectrum * keep)) / np.maximum(available, 0.25)
 
-    def harmonic_mask(self, pitches) -> np.ndarray | None:
-        """Bins free of the harmonics of these MIDI pitches (None if there are none)."""
+    def harmonic_mask(self, pitches, narrow: bool = False) -> np.ndarray | None:
+        """Bins free of the harmonics of these MIDI pitches (None if there are none).
+
+        Each harmonic is hidden over 2.5 bins of the window it falls in, so a short window's wider
+        lobe is covered and our own lead note does not leak into the chord. `narrow` uses the long
+        window's width everywhere, for judging whether the player is playing at all: there the
+        wide masks of a whole trio would hide most of the upper registers.
+        """
         keep = None
         for pitch in pitches:
             if keep is None:
@@ -92,9 +129,10 @@ class ChromaBands:
             f0 = 440.0 * 2 ** ((pitch - 69) / 12)
             for h in range(1, 13):
                 f = f0 * h
-                if f > self.freqs[-1] + 50:
+                if f > self.f_max + 50:
                     break
-                half = max(2.5 * self.bin_hz, f * (2 ** (0.4 / 12) - 1))
+                width = self.mask_hz if narrow else 2.5 * self.bin_hz
+                half = np.maximum(width, f * (2 ** (0.4 / 12) - 1))
                 keep[np.abs(self.freqs - f) <= half] = 0.0
         return keep
 
